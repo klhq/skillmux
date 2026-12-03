@@ -1,5 +1,7 @@
 import { unknownOptionError } from "../arg-errors";
 import { resolveConfigPath } from "../config";
+import packageJson from "../../package.json" with { type: "json" };
+import { compareVersions, diffRetrievalSettings, isWarnableDrift } from "../drift";
 import { diagnose, type DoctorCheck } from "../doctor";
 import { getEffectiveConfig } from "../config-service";
 import type { ContextAdapter } from "../adapters";
@@ -88,7 +90,24 @@ export async function runDoctor(options: {
       options.adapter.configStatus(),
       options.adapter.getCapabilities(),
     ]);
+    const versionDrift = compareVersions(packageJson.version, status.version);
+    // The settings comparison needs the admin config endpoint and a readable local config.
+    // Either can be missing, and neither should stop doctor from reporting the rest.
+    let settingsDrift: ReturnType<typeof diffRetrievalSettings> | null = null;
+    let settingsNote: string | null = null;
+    try {
+      const [remoteConfig, localConfig] = await Promise.all([
+        options.adapter.getConfigShow(),
+        getEffectiveConfig(resolveConfigPath()),
+      ]);
+      settingsDrift = diffRetrievalSettings(localConfig.effective, remoteConfig.effective);
+    } catch (error) {
+      settingsNote = `settings comparison skipped: ${error instanceof Error ? error.message : String(error)}`;
+    }
     const remoteReport = {
+      version_drift: versionDrift,
+      settings_drift: settingsDrift,
+      settings_note: settingsNote,
       target: context.name || context.server,
       server: context.server,
       version: status.version,
@@ -104,7 +123,20 @@ export async function runDoctor(options: {
     emitSuccess({ isJson: options.isJson, target: options.context }, remoteReport, () => {
       renderContextBanner(options.context);
       console.log(`server: ${remoteReport.server}`);
-      console.log(`version: ${remoteReport.version}`);
+      console.log(`version: ${remoteReport.version} (this client: ${versionDrift.local})`);
+      if (isWarnableDrift(versionDrift)) {
+        console.log(
+          versionDrift.direction === "server_older"
+            ? "warning: the server is older than this client by a minor version or more; " +
+                "fixes released in between do not apply to routing until the server is upgraded."
+            : "warning: the server is newer than this client by a minor version or more; " +
+                "upgrade this client so its pins and local routing match the server.",
+        );
+      }
+      for (const diff of settingsDrift ?? []) {
+        console.log(`warning: ${diff.key} differs: client ${JSON.stringify(diff.local)}, server ${JSON.stringify(diff.remote)}`);
+      }
+      if (settingsNote) console.log(settingsNote);
       console.log(`deployment runtime: ${remoteReport.deployment_runtime}`);
       console.log(`image variant: ${remoteReport.image_variant ?? "none"}`);
       console.log(`runtime: ${remoteReport.runtime}`);
