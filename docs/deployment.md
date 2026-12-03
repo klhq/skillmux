@@ -209,9 +209,15 @@ otherwise, and an address other machines can reach requires
 `/health/ready` and `/metrics` answer without a token, so keep the port off
 networks that should not see the version and the usage counters.
 
-With `server.auth_enabled`, a request to `/admin/v1/*` has to pass the ordinary
-token check and the admin token check with one `Authorization` header. Set both
-variables to the same value, or the admin routes answer 401.
+With `server.auth_enabled`, a request to `/admin/v1/*` currently has to pass the
+ordinary token check and the admin token check with one `Authorization` header,
+so the admin routes answer 401 unless the two tokens are equal. Do not work
+around this by giving the two variables the same value: every agent holds the
+ordinary token, and an equal admin token would let any of them replace the
+vault or change the configuration. Until this is fixed (see
+[#277](https://github.com/klhq/skillmux/issues/277)), use the admin API on a
+listener with `auth_enabled` off and a loopback bind, for example from inside
+the container.
 
 Publish the port from the container, then point a context at it:
 
@@ -226,7 +232,9 @@ find the port after `--management-port 0`. The port lives as long as the stdio
 process. A host that starts skillmux for one session and stops it afterwards
 has nothing to reach between sessions. When a host runs several skillmux
 processes with the same port number, the first one gets the listener. The
-others print a warning and serve MCP without one.
+others print a warning and serve MCP without one. Configuration and `/stats`
+describe all of them, since they share the config and the audit database, but
+the counters in `/metrics` cover only the process that holds the port.
 
 On this port `skill_router_requests_total` counts tool calls only. The HTTP
 transport also counts protocol requests such as `tools/list`.
