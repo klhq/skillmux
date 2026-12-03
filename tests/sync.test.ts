@@ -680,6 +680,29 @@ describe("syncProjectTargets with a path in several groups", () => {
     }
   });
 
+  test("a skill id that names an Object.prototype member is an ordinary key", () => {
+    const { vaultPath, home, repo, targetDir } = setup();
+    try {
+      mkdirSync(join(vaultPath, "constructor"));
+      const [result] = withHome(home, () =>
+        syncProjectTargets({
+          vaultPath,
+          targetDir,
+          targetName: "claude",
+          projectGroups: {
+            go: { paths: [repo], skills: ["constructor"] },
+            rust: { paths: [repo], skills: ["constructor"] },
+          },
+        }),
+      );
+      expect(result!.sources["constructor"]).toEqual(["go", "rust"]);
+      expect(result!.added).toEqual(["constructor"]);
+    } finally {
+      rmSync(vaultPath, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("refuses a leading ~ instead of skipping it without a word", () => {
     expect(() =>
       syncProjectTargets({

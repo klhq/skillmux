@@ -148,6 +148,16 @@ describe("a project path that belongs to several groups", () => {
     expect(result.stdout).toContain("rust-practice (rust)");
   });
 
+  test("agent rehome plans a shared pin directory once", async () => {
+    const m = machine(manifest, { skills });
+    await m.run(["sync", "--yes"]);
+    const result = await m.run(["agent", "rehome", "--dry-run", "--json"]);
+    const markers: string[] = JSON.parse(result.stdout).data.marker_paths;
+    const pinMarker = join(m.repo, ".claude", "skills", ".skillmux");
+    expect(markers.filter((path) => path === pinMarker)).toHaveLength(1);
+    expect(new Set(markers).size).toBe(markers.length);
+  });
+
   test("doctor reports no drift once synced, and names every group when it has drifted", async () => {
     const m = machine(manifest, { skills });
     const drifted = await m.run(["doctor", "--json"]);
