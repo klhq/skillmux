@@ -1,6 +1,6 @@
 import { unknownOptionError, usageError } from "../arg-errors";
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expandHome, loadConfig } from "../config";
 import { auditActivity, auditActivityAt, type AuditActivity } from "../db-audit";
@@ -10,15 +10,19 @@ import type { ResolvedContext } from "../context";
 import { emitSuccess, warn } from "../output";
 import { getStats, renderStatsText, type StatsResponse } from "../stats";
 import { isGlobalFlag, isGlobalFlagWithValue } from "../global-flags";
+import { buildPlacementView, renderPlacementView, type PlacementView } from "../placement";
+import { listSkills } from "../skill-list";
 
 const REPORT_USAGE =
-  "usage: skillmux report [--context <name> | --server <url> | --db <path> | --from <export.jsonl>] --since <window> [--json]";
+  "usage: skillmux report [--context <name> | --server <url> | --db <path> | --from <export.jsonl>] --since <window> [--placement] [--json]";
 
 function parseReportArgs(args: string[]): {
   db?: string;
   from?: string;
   since?: string;
+  placement: boolean;
 } {
+  let placement = false;
   let db: string | undefined;
   let from: string | undefined;
   let since: string | undefined;
@@ -37,6 +41,8 @@ function parseReportArgs(args: string[]): {
       if (!value) throw new Error("--since requires a window");
       since = value;
       i++;
+    } else if (option === "--placement") {
+      placement = true;
     } else if (isGlobalFlag(option, "--json", "--allow-insecure")) {
       // handled globally by main()'s isJson/allowInsecure flags; recognized here so it isn't rejected
     } else if (isGlobalFlagWithValue(option)) {
@@ -46,7 +52,7 @@ function parseReportArgs(args: string[]): {
       throw unknownOptionError("report", option);
     }
   }
-  return { db, from, since };
+  return { db, from, since, placement };
 }
 
 /** Where a report read its records from. The JSON report carries it as `source`. */
@@ -120,24 +126,52 @@ function emitReport(
   isJson: boolean,
   stats: StatsResponse,
   source: ReportSource,
-  probe: () => ActivityProbe | null,
+  probe: ActivityProbe | null,
+  placement: PlacementView | undefined,
 ): void {
-  emitSuccess({ isJson }, { ...stats, source }, () => console.log(renderStatsText(stats)));
-  const looked = probe();
-  if (isEmptyReport(stats, looked)) warn(emptyReportHint(source, stats, looked).join("\n  "));
+  const data = placement ? { ...stats, source, placement } : { ...stats, source };
+  emitSuccess({ isJson }, data, () =>
+    console.log(placement ? renderPlacementView(placement, stats) : renderStatsText(stats)),
+  );
+  if (isEmptyReport(stats, probe)) warn(emptyReportHint(source, stats, probe).join("\n  "));
+}
+
+/** The skills of this machine's vault with their tiers, which the placement view needs. */
+async function placementFor(stats: StatsResponse): Promise<PlacementView> {
+  const config = await loadConfig();
+  if (!existsSync(expandHome(config.vault_path))) {
+    throw new Error(
+      `--placement reads skill tiers from the vault on this machine, and ${config.vault_path} does not exist. ` +
+        "Run it where the vault and skillmux.toml live.",
+    );
+  }
+  const { skills } = await listSkills(config);
+  return buildPlacementView(skills, stats);
 }
 
 export async function runReport(
   args: string[],
   options: { isJson: boolean; context: ResolvedContext; allowInsecure: boolean; adapter: ContextAdapter },
 ): Promise<void> {
-  const { db: dbPath, from, since } = parseReportArgs(args);
+  const { db: dbPath, from, since, placement } = parseReportArgs(args);
   if (!since) throw usageError("missing required option --since <window>", REPORT_USAGE);
   if (dbPath && options.context.type === "remote")
     throw new Error("--db and --context/--server are mutually exclusive");
   if (from && (dbPath || options.context.type === "remote"))
     throw usageError("--from cannot be combined with --db, --context or --server", REPORT_USAGE);
 
+  const { stats, source, probe } = await readStats({ dbPath, from, since, context: options.context, adapter: options.adapter });
+  emitReport(options.isJson, stats, source, probe, placement ? await placementFor(stats) : undefined);
+}
+
+async function readStats(options: {
+  dbPath?: string;
+  from?: string;
+  since: string;
+  context: ResolvedContext;
+  adapter: ContextAdapter;
+}): Promise<{ stats: StatsResponse; source: ReportSource; probe: ActivityProbe | null }> {
+  const { dbPath, from, since } = options;
   if (from) {
     const data = parseAuditExport(readFileSync(from, "utf-8"));
     if (!exportWindow(data, since).covered) {
@@ -146,21 +180,17 @@ export async function runReport(
           "counts cover only the exported rows",
       );
     }
-    emitReport(options.isJson, statsFromExport(data, since), { kind: "export", path: from }, () => null);
-    return;
+    return { stats: statsFromExport(data, since), source: { kind: "export", path: from }, probe: null };
   }
 
   if (dbPath) {
     const db = new Database(dbPath, { readonly: true });
     try {
       const stats = getStats(db, since);
-      emitReport(options.isJson, stats, { kind: "db", path: dbPath }, () =>
-        probeActivity(() => auditActivity(db, stats.since)),
-      );
+      return { stats, source: { kind: "db", path: dbPath }, probe: probeActivity(() => auditActivity(db, stats.since)) };
     } finally {
       db.close();
     }
-    return;
   }
 
   if (options.context.type === "remote") {
@@ -170,11 +200,10 @@ export async function runReport(
       options.context.name === "custom"
         ? { kind: "server", url: options.context.server }
         : { kind: "server", url: options.context.server, context: options.context.name };
-    emitReport(options.isJson, stats, source, () => null);
-    return;
+    return { stats, source, probe: null };
   }
 
   const path = join(expandHome((await loadConfig()).state_dir), "audit.sqlite3");
   const stats = await options.adapter.getStats(since);
-  emitReport(options.isJson, stats, { kind: "local", path }, () => probeActivity(() => auditActivityAt(path, stats.since)));
+  return { stats, source: { kind: "local", path }, probe: probeActivity(() => auditActivityAt(path, stats.since)) };
 }

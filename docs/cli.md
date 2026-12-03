@@ -543,6 +543,11 @@ uncorrelated fetch count instead of printing a misleading `0.000`. It also
 lists the top queries that returned candidates but received no correlated
 fetch, distinct from the existing top empty-shortlist list.
 
+`report --placement` lists each skill of this machine's vault under its tier,
+with its shortlist and fetch counts and last use, and flags MCP-only skills
+fetched often and pinned skills with no routed use. See [Use routing data to
+tune tiers](skill-management.md#use-routing-data-to-tune-tiers).
+
 A report with no resolves or fetches in the window looks the same as one read
 from the wrong place, so `report` then prints a warning on stderr that names
 the database, export or server it read. For a database it also looks at every

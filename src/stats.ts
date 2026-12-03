@@ -5,7 +5,14 @@ export const SINCE_PATTERN = /^(\d+[hdwmy]|\d{4}-\d{2}-\d{2}([T ].+)?)$/;
 
 export interface SkillStat {
   skill_id: string;
+  /** Resolves in the window whose shortlist named the skill. */
   candidate_count: number;
+  /** fetch_skill calls for the skill in the window. Absent from servers before the placement view. */
+  fetch_count?: number;
+  /** Newest resolve in the window that shortlisted the skill. Absent from older servers. */
+  last_candidate_at?: string | null;
+  /** Newest fetch of the skill in the window. Absent from older servers. */
+  last_fetch_at?: string | null;
 }
 
 export interface EmptyShortlistQuery {
@@ -106,6 +113,10 @@ function compareCodeUnits(a: string, b: string): number {
   return 0;
 }
 
+function newer(ts: string, than: string | undefined): boolean {
+  return than === undefined || Date.parse(ts) > Date.parse(than);
+}
+
 export function computeStats(
   rows: AuditRow[],
   since: Date,
@@ -114,6 +125,7 @@ export function computeStats(
 ): StatsResponse {
   const retrieval_totals: RetrievalTotals = { exact: 0, reranked: 0, hybrid: 0, lexical: 0 };
   const skillCounts = new Map<string, number>();
+  const lastCandidateAt = new Map<string, string>();
   const emptyShortlistCounts = new Map<string, number>();
   const resolvesWithCandidates = new Map<number, AuditRow>();
   let empty_shortlist_count = 0;
@@ -142,8 +154,18 @@ export function computeStats(
         if (seenInRow.has(candidate.skill_id)) continue;
         seenInRow.add(candidate.skill_id);
         skillCounts.set(candidate.skill_id, (skillCounts.get(candidate.skill_id) ?? 0) + 1);
+        if (newer(row.ts, lastCandidateAt.get(candidate.skill_id))) lastCandidateAt.set(candidate.skill_id, row.ts);
       }
     }
+  }
+
+  // Every fetch counts toward its skill, correlated or not, and a skill fetched by id without a
+  // shortlist in the window still gets an entry.
+  const fetchCounts = new Map<string, number>();
+  const lastFetchAt = new Map<string, string>();
+  for (const fetch of fetchRows) {
+    fetchCounts.set(fetch.skill_id, (fetchCounts.get(fetch.skill_id) ?? 0) + 1);
+    if (newer(fetch.ts, lastFetchAt.get(fetch.skill_id))) lastFetchAt.set(fetch.skill_id, fetch.ts);
   }
 
   let uncorrelated_fetch_count = 0;
@@ -196,12 +218,19 @@ export function computeStats(
   const empty_shortlist_rate = total_requests > 0 ? empty_shortlist_count / total_requests : 0;
   const average_latency_ms = total_requests > 0 ? total_latency_ms / total_requests : 0;
 
-  const skills: SkillStat[] = [...skillCounts.entries()]
-    .map(([skill_id, candidate_count]) => ({ skill_id, candidate_count }))
+  const skills: SkillStat[] = [...new Set([...skillCounts.keys(), ...fetchCounts.keys()])]
+    .map((skill_id) => ({
+      skill_id,
+      candidate_count: skillCounts.get(skill_id) ?? 0,
+      fetch_count: fetchCounts.get(skill_id) ?? 0,
+      last_candidate_at: lastCandidateAt.get(skill_id) ?? null,
+      last_fetch_at: lastFetchAt.get(skill_id) ?? null,
+    }))
     .sort((a, b) => {
       if (b.candidate_count !== a.candidate_count) {
         return b.candidate_count - a.candidate_count;
       }
+      if (b.fetch_count !== a.fetch_count) return b.fetch_count - a.fetch_count;
       return compareCodeUnits(a.skill_id, b.skill_id);
     });
 
@@ -346,7 +375,8 @@ export function renderStatsText(stats: StatsResponse): string {
     lines.push("  (none)");
   } else {
     for (const skill of stats.skills) {
-      lines.push(`  ${skill.skill_id} candidate=${skill.candidate_count}`);
+      const fetches = skill.fetch_count === undefined ? "" : ` fetch=${skill.fetch_count}`;
+      lines.push(`  ${skill.skill_id} candidate=${skill.candidate_count}${fetches}`);
     }
   }
 

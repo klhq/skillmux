@@ -388,7 +388,7 @@ Init agents:
   list isn't supported by init yet — see "skillmux init --help".)
 
 Operations:
-  skillmux report [--context <name> | --server <url> | --db <path> | --from <export.jsonl>] --since <window> [--json]
+  skillmux report [--context <name> | --server <url> | --db <path> | --from <export.jsonl>] --since <window> [--placement] [--json]
   skillmux audit prune [--older-than <window>] [--dry-run] [--yes] [--json]
   skillmux audit export [--since <window>] [--db <path>] [--out <path>] [--json]
   skillmux vault push --context <name> [--vault <path>] [--dry-run] [--yes] [--json]

@@ -310,6 +310,34 @@ request counts, average latency in milliseconds, per-skill `candidate_count`, an
 Skills with high candidate counts may belong in `[core]` or a project group.
 Top empty shortlist queries point to missing skills or weak skill descriptions.
 
+`--placement` puts the numbers next to each skill's tier. It lists every skill
+in this machine's vault under core, project groups or MCP only, with how often
+it was shortlisted and fetched in the window and when it was last fetched and
+shortlisted:
+
+```sh
+skillmux report --since 30d --placement
+skillmux report --context prod --since 30d --placement
+skillmux report --from audit.jsonl --since 30d --placement
+```
+
+Two flags mark the skills to look at first:
+
+- `fetched often`: an MCP-only skill fetched at least 5 times in the window.
+  Agents keep asking for it, so `[core]` or a project group may serve them
+  better.
+- `no routed use`: a core or project skill that no resolve shortlisted and no
+  fetch requested in the window. Skillmux sees only MCP traffic, and an agent
+  that reads a pinned skill from its own directory leaves no record. Treat the
+  flag as a prompt to check whether the skill is still needed, not as proof
+  that it is unused.
+
+Skills that appear in the usage but not in this vault are listed last, which
+shows usage of skills that were renamed or removed. The tiers always come from
+the local vault and `skillmux.toml`, so run `--placement` where you change pins.
+A server from before this view sends no fetch counts; the view then shows `?`
+for them and flags no skill as fetched often.
+
 `--since` accepts windows such as `1h`, `7d`, and `1m`, plus absolute dates and
 timestamps.
 
