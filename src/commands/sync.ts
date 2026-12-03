@@ -1,5 +1,6 @@
 import { unknownOptionError } from "../arg-errors";
 import { existsSync } from "node:fs";
+import { relative } from "node:path";
 import { expandHome, loadConfig } from "../config";
 import {
   parseManifest,
@@ -7,6 +8,7 @@ import {
   resolveSyncSurfaces,
   validateManifest,
 } from "../manifest";
+import { ensurePinIgnored, type PinIgnoreStatus } from "../git-exclude";
 import { cyan, dryRunTag, emitSuccess, isInteractive, warn } from "../output";
 import {
   installPostMergeHook,
@@ -85,6 +87,8 @@ interface SyncDirSummary {
     group: string;
     pin_dir: string;
     status: "synced" | "skipped_not_approved";
+    /** Whether git ignores the pin directory; absent when the group was not approved. */
+    git_ignore?: PinIgnoreStatus;
     added: string[];
     removed: string[];
     skipped: string[];
@@ -209,11 +213,24 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
         { vaultPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
         { dryRun },
       );
+      // Pin directories are created inside other people's repos. Without an ignore rule the
+      // first sync dirties every pinned checkout, so add one to the clone's own exclude file.
+      const ignoreStatuses = new Map<string, PinIgnoreStatus>();
+      for (const projectResult of projectResults) {
+        if (ignoreStatuses.has(projectResult.pinDir)) continue;
+        const repoPath = expandHome(projectResult.path);
+        const ignore = ensurePinIgnored(repoPath, relative(repoPath, projectResult.pinDir), { dryRun });
+        ignoreStatuses.set(projectResult.pinDir, ignore);
+        if (ignore === "excluded" || ignore === "would_exclude") {
+          log(`  ${projectResult.pinDir}: ${ignore === "excluded" ? "added to" : "would add to"} .git/info/exclude${suffix}`);
+        }
+      }
       summary.projects = [
         ...projectResults.map((projectResult) => ({
           group: projectResult.group,
           pin_dir: projectResult.pinDir,
           status: "synced" as const,
+          git_ignore: ignoreStatuses.get(projectResult.pinDir)!,
           added: projectResult.added,
           removed: projectResult.removed,
           skipped: projectResult.skipped,

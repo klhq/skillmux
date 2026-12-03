@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { createClients, RemoteInferenceError } from "./clients";
 import { embeddingDimension, expandHome, isLoopbackBindHost } from "./config";
 import { describeDeployment, type DeploymentIdentity } from "./deployment";
+import { inspectPinIgnore } from "./git-exclude";
 import { hasEmbeddingPreset } from "./embedding-format";
 import {
   parseManifest,
@@ -11,7 +12,7 @@ import {
   validateManifest,
   type Manifest,
 } from "./manifest";
-import { planSyncDrift, readSkillmuxMarker } from "./sync";
+import { planSyncDrift, readSkillmuxMarker, resolveProjectPinDir } from "./sync";
 import type { Config } from "./types";
 import { findShadowedSkills } from "./vault";
 
@@ -285,12 +286,13 @@ function syncDriftChecks(
       detail: 'none configured in config.toml, so sync has nothing to do (set agents = [...] if that is not intended)',
     }];
   }
+  const surfaces = resolveSyncSurfaces(manifest, agents, {
+    home: environment.HOME,
+    codexHome: environment.CODEX_HOME,
+  });
   const drift = planSyncDrift({
     vaultPath,
-    targets: resolveSyncSurfaces(manifest, agents, {
-      home: environment.HOME,
-      codexHome: environment.CODEX_HOME,
-    }).map((surface) => ({
+    targets: surfaces.map((surface) => ({
       name: surface.id,
       dir: surface.dir,
       projectGroups: surface.projectGroups,
@@ -318,5 +320,40 @@ function syncDriftChecks(
             .join("; ")} — run: skillmux sync`,
     failure_kind: drift.drifted.length === 0 ? undefined : "configuration",
   });
+  checks.push(pinIgnoreCheck(surfaces));
   return checks;
+}
+
+/**
+ * A pin directory git does not ignore shows up as untracked in every pinned repo and is easy
+ * to commit by accident. `sync` adds the ignore rule itself, so a failure here means the
+ * directory was created before that, or by hand. Repos that track their own skills there,
+ * and paths outside git, are not a problem.
+ */
+export function pinIgnoreCheck(surfaces: ReturnType<typeof resolveSyncSurfaces>): DoctorCheck {
+  const unignored = new Set<string>();
+  for (const surface of surfaces) {
+    for (const group of Object.values(surface.projectGroups)) {
+      for (const path of group.paths) {
+        let pinDir: string;
+        try {
+          pinDir = resolveProjectPinDir(surface.dir, path);
+        } catch {
+          continue;
+        }
+        if (existsSync(pinDir) && inspectPinIgnore(path, relative(path, pinDir)) === "unignored") {
+          unignored.add(pinDir);
+        }
+      }
+    }
+  }
+  return {
+    name: "pin_dir_ignored",
+    ok: unignored.size === 0,
+    detail:
+      unignored.size === 0
+        ? "project pin directories are ignored by git"
+        : `git does not ignore ${[...unignored].join(", ")} — run: skillmux sync`,
+    failure_kind: unignored.size === 0 ? undefined : "configuration",
+  };
 }
