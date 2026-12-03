@@ -67,6 +67,10 @@
       "minLength": 1,
       "maxLength": 128
     },
+    "ProjectLabel": {
+      "type": "string",
+      "description": "Optional name of the repository or project directory the caller works in. Recorded for usage by project after normalization: only the last path segment is kept, lowercased, with spaces and underscores folded to '-'. A value with nothing usable left is recorded as no project."
+    },
     "ResolveSkillInput": {
       "type": "object",
       "properties": {
@@ -79,7 +83,8 @@
           "type": "integer",
           "minimum": 1,
           "description": "Optional maximum number of ranked candidates to return, bounded by server output.max_top_k."
-        }
+        },
+        "project": { "$ref": "#/$defs/ProjectLabel" }
       },
       "required": ["query"],
       "additionalProperties": false
@@ -115,7 +120,8 @@
           "minimum": 1,
           "maximum": 9007199254740991,
           "description": "Optional main-file fetch_id for this skill. Requires path. An unknown or different-skill ID records a null parent and does not prevent delivery."
-        }
+        },
+        "project": { "$ref": "#/$defs/ProjectLabel" }
       },
       "required": ["skill_id"],
       "dependentRequired": { "parent_fetch_id": ["path"] },

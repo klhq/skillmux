@@ -165,6 +165,36 @@ describe("MCP stdio server", () => {
     expect(limitTexts).toContain("Invalid top_k: 51 exceeds max_top_k of 50");
   });
 
+  test("resolve_skill and fetch_skill record the project label, normalized and without its path", async () => {
+    const resolveResult = await client.callTool({
+      name: "resolve_skill",
+      arguments: { query: "stdio transport project label", project: "/home/someone/Code/Billing_API" },
+    });
+    expect(resolveResult.isError).toBeFalsy();
+    const requestId = (resolveResult.structuredContent as Record<string, unknown>).request_id as string;
+    const fetched = await client.callTool({
+      name: "fetch_skill",
+      arguments: { skill_id: "stdio-skill", request_id: requestId, project: "web app" },
+    });
+    expect(fetched.isError).toBeFalsy();
+
+    const { Database } = await import("bun:sqlite");
+    const auditDb = new Database(join(tmp, "state", "audit.sqlite3"));
+    const resolve = auditDb.query("SELECT project FROM audit WHERE request_id = ?").get(requestId) as { project: string | null };
+    const fetch = auditDb.query("SELECT project FROM fetch WHERE request_id = ?").get(requestId) as { project: string | null };
+    auditDb.close();
+    expect(resolve.project).toBe("billing-api");
+    expect(fetch.project).toBe("web-app");
+  });
+
+  test("a long project path never fails the call it rides on", async () => {
+    const result = await client.callTool({
+      name: "resolve_skill",
+      arguments: { query: "stdio transport long project path", project: `/${"deep/".repeat(80)}billing-api` },
+    });
+    expect(result.isError).toBeFalsy();
+  });
+
   test("fetch_skill accepts an optional request_id and links the recorded fetch to its resolve (AC5, AC7)", async () => {
     const resolveResult = await client.callTool({
       name: "resolve_skill",

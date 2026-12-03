@@ -552,6 +552,9 @@ with its shortlist and fetch counts and last use, and flags MCP-only skills
 fetched often and pinned skills with no routed use. See [Use routing data to
 tune tiers](skill-management.md#use-routing-data-to-tune-tiers).
 
+`report --by-project` groups resolves and fetches by the `project` label
+agents send, with each project's most fetched skills.
+
 A report with no resolves or fetches in the window looks the same as one read
 from the wrong place, so `report` then prints a warning on stderr that names
 the database, export or server it read. For a database it also looks at every

@@ -18,6 +18,13 @@ export const RESOLVE_SKILL_TOOL = {
       .min(1)
       .optional()
       .describe("Optional maximum number of ranked candidates to return (subject to server max_top_k limit)."),
+    project: z
+      .string()
+      .optional()
+      .describe(
+        "Name of the repository or project directory you are working in, such as its folder name. " +
+          "Lets the operator see which skills each project uses. Omit it when there is no project.",
+      ),
   }),
 };
 
@@ -34,6 +41,13 @@ export const FETCH_SKILL_TOOL = {
     request_id: z.string().min(1).max(128).optional(),
     path: z.string().min(1).optional().describe("Canonical relative path from the skill's files list; omit for SKILL.md."),
     parent_fetch_id: z.number().int().positive().optional().describe("Main-file fetch_id for this skill; use with path."),
+    project: z
+      .string()
+      .optional()
+      .describe(
+        "Name of the repository or project directory you are working in, such as its folder name. " +
+          "Lets the operator see which skills each project uses. Omit it when there is no project.",
+      ),
   }),
 };
 
