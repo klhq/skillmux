@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
+import { expandHome } from "./config";
 import { findSymlinks } from "./install";
 import { resolveSkillRoot } from "./vault";
 
@@ -493,8 +494,11 @@ export function syncProjectTargets(
 
   for (const [group, projectGroup] of Object.entries(projectGroups)) {
     for (const path of projectGroup.paths) {
-      if (!existsSync(path)) continue;
-      const pinDir = resolveProjectPinDir(targetDir, path);
+      // A leading ~ lets one entry name the same checkout on machines whose
+      // home directories differ. validateManifest expands it the same way.
+      const localPath = expandHome(path);
+      if (!existsSync(localPath)) continue;
+      const pinDir = resolveProjectPinDir(targetDir, localPath);
       const result = syncTarget(
         { vaultPath, targetDir: pinDir, targetName, coreSkillIds: projectGroup.skills, localVaultPaths },
         // Never adoptUnmarked: a pin directory is created only after its own approval.

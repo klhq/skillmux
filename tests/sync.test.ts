@@ -539,6 +539,47 @@ describe("syncProjectTargets", () => {
     rmSync(vaultPath, { recursive: true, force: true });
     rmSync(existingPath, { recursive: true, force: true });
   });
+
+  test("expands a leading ~ so one paths entry serves machines with different home directories", () => {
+    const vaultPath = tmpDir("skillmux-sync-vault-");
+    mkdirSync(join(vaultPath, "go-practice"));
+    // Other test files replace node:os homedir() with a fake home that may not
+    // exist yet, and that mock stays active for the whole run. Use whatever
+    // homedir() returns now, create it if needed, and remove only what this
+    // test created.
+    const home = homedir();
+    const createdHome = !existsSync(home);
+    mkdirSync(home, { recursive: true });
+    const repo = mkdtempSync(join(home, ".skillmux-tilde-test-"));
+    const tildePath = `~${repo.slice(home.length)}`;
+    try {
+      const targetDir = join(home, ".claude", "skills");
+
+      const results = syncProjectTargets({
+        vaultPath,
+        targetDir,
+        targetName: "claude",
+        projectGroups: {
+          go: { paths: [tildePath], skills: ["go-practice"] },
+        },
+      });
+
+      expect(results).toEqual([
+        {
+          group: "go",
+          path: tildePath,
+          pinDir: join(repo, ".claude", "skills"),
+          added: ["go-practice"],
+          removed: [],
+          skipped: [],
+        },
+      ]);
+      expect(readlinkSync(join(repo, ".claude", "skills", "go-practice"))).toBe(join(vaultPath, "go-practice"));
+    } finally {
+      rmSync(vaultPath, { recursive: true, force: true });
+      rmSync(createdHome ? home : repo, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("installPostMergeHook", () => {
