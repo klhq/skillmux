@@ -61,6 +61,13 @@ export interface ProjectUsage {
   fetches: number;
   /** Skills fetched for the project, most fetched first, at most PROJECT_TOP_SKILLS. */
   skills: { skill_id: string; fetch_count: number }[];
+  /**
+   * Resolves and fetches by where their label came from: the connection (configured, so reliable),
+   * the tool argument (chosen by the model), or, for a fetch sent without one, its resolve
+   * (inherited). Rows recorded before sources existed count as unknown. Zero for every source when
+   * `project` is null. Absent from servers before sources existed.
+   */
+  label_sources?: ProjectLabelSources;
 }
 
 export const PROJECT_TOP_SKILLS = 10;
@@ -318,25 +325,43 @@ export function computeStats(
   };
 }
 
+/** Counts of a project's rows by where their label came from. */
+export interface ProjectLabelSources {
+  connection: number;
+  argument: number;
+  inherited: number;
+  unknown: number;
+}
+
 export function usageByProject(
   rows: AuditRow[],
   fetchRows: FetchAuditRow[],
   earlierResolves: AuditRow[] = [],
 ): ProjectUsage[] {
-  const resolveProject = new Map([...earlierResolves, ...rows].map((row) => [row.id, row.project ?? null]));
-  const byProject = new Map<string | null, { resolves: number; fetches: number; skills: Map<string, number> }>();
-  const entry = (project: string | null) => {
-    let found = byProject.get(project);
+  type Label = { project: string | null; source: keyof ProjectLabelSources };
+  const labelOf = (row: { project?: string; project_source?: "connection" | "argument" }): Label =>
+    row.project ? { project: row.project, source: row.project_source ?? "unknown" } : { project: null, source: "unknown" };
+  const resolveLabel = new Map([...earlierResolves, ...rows].map((row) => [row.id, labelOf(row)]));
+  const byProject = new Map<
+    string | null,
+    { resolves: number; fetches: number; skills: Map<string, number>; sources: ProjectLabelSources }
+  >();
+  const entry = (label: Label) => {
+    let found = byProject.get(label.project);
     if (!found) {
-      found = { resolves: 0, fetches: 0, skills: new Map() };
-      byProject.set(project, found);
+      found = { resolves: 0, fetches: 0, skills: new Map(), sources: { connection: 0, argument: 0, inherited: 0, unknown: 0 } };
+      byProject.set(label.project, found);
     }
+    if (label.project !== null) found.sources[label.source]++;
     return found;
   };
-  for (const row of rows) entry(row.project ?? null).resolves++;
+  for (const row of rows) entry(labelOf(row)).resolves++;
   for (const fetch of fetchRows) {
-    const inherited = fetch.resolve_audit_id === null ? null : (resolveProject.get(fetch.resolve_audit_id) ?? null);
-    const usage = entry(fetch.project ?? inherited);
+    const own = labelOf(fetch);
+    const inherited = fetch.resolve_audit_id === null ? undefined : resolveLabel.get(fetch.resolve_audit_id);
+    const usage = entry(
+      own.project !== null || inherited?.project == null ? own : { project: inherited.project, source: "inherited" },
+    );
     usage.fetches++;
     usage.skills.set(fetch.skill_id, (usage.skills.get(fetch.skill_id) ?? 0) + 1);
   }
@@ -349,6 +374,7 @@ export function usageByProject(
         .map(([skill_id, fetch_count]) => ({ skill_id, fetch_count }))
         .sort((a, b) => b.fetch_count - a.fetch_count || compareCodeUnits(a.skill_id, b.skill_id))
         .slice(0, PROJECT_TOP_SKILLS),
+      label_sources: usage.sources,
     }))
     .sort(
       (a, b) =>
@@ -376,7 +402,16 @@ export function renderProjectsText(stats: StatsResponse): string {
   for (const usage of stats.projects) {
     const name = (usage.project ?? "(unattributed)").padEnd(width);
     const top = usage.skills.map((skill) => `${skill.skill_id} (${skill.fetch_count})`).join(", ");
-    lines.push(`  ${name}  resolves ${usage.resolves}  fetches ${usage.fetches}${top ? `  fetched: ${top}` : ""}`);
+    const sources = usage.label_sources
+      ? Object.entries(usage.label_sources)
+          .filter(([, n]) => n > 0)
+          .map(([source, n]) => `${source} ${n}`)
+          .join(", ")
+      : "";
+    lines.push(
+      `  ${name}  resolves ${usage.resolves}  fetches ${usage.fetches}` +
+        `${sources ? `  labels: ${sources}` : ""}${top ? `  fetched: ${top}` : ""}`,
+    );
   }
   return lines.join("\n");
 }
@@ -462,6 +497,7 @@ interface AuditTableRow {
   candidates: string;
   latency_ms: number;
   project: string | null;
+  project_source: string | null;
 }
 
 /** Validates a resolve row's decoded candidate list, from the database or an export file. */
@@ -511,7 +547,10 @@ function decodeAuditRow(row: AuditTableRow): AuditRow {
   if (row.degradation_reason !== null && row.degradation_reason !== undefined) {
     result.degradation_reason = row.degradation_reason as AuditRow["degradation_reason"];
   }
-  if (row.project !== null && row.project !== undefined) result.project = row.project;
+  if (row.project !== null && row.project !== undefined) {
+    result.project = row.project;
+    if (row.project_source === "connection" || row.project_source === "argument") result.project_source = row.project_source;
+  }
   return result;
 }
 
@@ -539,9 +578,15 @@ export function queryFetchRows(db: Database, sinceIso: string): FetchAuditRow[] 
       `SELECT id, ts, skill_id, request_id, resolve_audit_id, rank_at_resolve, ${projectColumn(db, "fetch")} ` +
         "FROM fetch WHERE ts >= ? ORDER BY ts ASC",
     )
-    .all(sinceIso) as (FetchAuditRow & { project: string | null })[];
+    .all(sinceIso) as RawFetchRow[];
   return rows.map(decodeFetchRow);
 }
+
+/** A fetch row as SQL returns it, with the project columns possibly null. */
+export type RawFetchRow = Omit<FetchAuditRow, "project" | "project_source"> & {
+  project?: string | null;
+  project_source?: string | null;
+};
 
 /** Ids of resolves that fetches in the window name but the window's resolves do not include. */
 export function earlierResolveIds(rows: AuditRow[], fetchRows: FetchAuditRow[]): number[] {
@@ -553,10 +598,13 @@ export function earlierResolveIds(rows: AuditRow[], fetchRows: FetchAuditRow[]):
   ];
 }
 
-/** Drops a null project, so a fetch without one reads the same as before the column existed. */
-export function decodeFetchRow(row: FetchAuditRow & { project?: string | null }): FetchAuditRow {
-  const { project, ...rest } = row;
-  return project === null || project === undefined ? rest : { ...rest, project };
+/** Drops a null project, so a fetch without one reads the same as before the columns existed. */
+export function decodeFetchRow(row: RawFetchRow): FetchAuditRow {
+  const { project, project_source, ...rest } = row;
+  if (project === null || project === undefined) return rest;
+  return project_source === "connection" || project_source === "argument"
+    ? { ...rest, project, project_source }
+    : { ...rest, project };
 }
 
 export function getStats(db: Database, since: string, now: Date = new Date()): StatsResponse {

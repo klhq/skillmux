@@ -9,9 +9,11 @@ export function hasColumn(db: Database, table: string, column: string): boolean 
   return (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
 }
 
-/** Selects the project column, or NULL in its place on a log written before it existed. */
+/** Selects the project columns, or NULL in place of each on a log written before it existed. */
 export function projectColumn(db: Database, table: "audit" | "fetch"): string {
-  return hasColumn(db, table, "project") ? "project" : "NULL AS project";
+  return ["project", "project_source"]
+    .map((column) => (hasColumn(db, table, column) ? column : `NULL AS ${column}`))
+    .join(", ");
 }
 
 export function openAudit(stateDir: string): Database {
@@ -45,6 +47,9 @@ export function openAudit(stateDir: string): Database {
   if (!auditColumns.has("project")) {
     db.run("ALTER TABLE audit ADD COLUMN project TEXT");
   }
+  if (!auditColumns.has("project_source")) {
+    db.run("ALTER TABLE audit ADD COLUMN project_source TEXT");
+  }
   db.run(`CREATE TABLE IF NOT EXISTS fetch (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
@@ -55,6 +60,9 @@ export function openAudit(stateDir: string): Database {
   )`);
   if (!hasColumn(db, "fetch", "project")) {
     db.run("ALTER TABLE fetch ADD COLUMN project TEXT");
+  }
+  if (!hasColumn(db, "fetch", "project_source")) {
+    db.run("ALTER TABLE fetch ADD COLUMN project_source TEXT");
   }
   db.run(`CREATE TABLE IF NOT EXISTS file_fetch (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,12 +189,13 @@ export interface AuditInsert {
   candidates: AuditCandidate[];
   latency_ms: number;
   project?: string | null;
+  project_source?: "connection" | "argument" | null;
 }
 
 export function insertAudit(db: Database, row: AuditInsert): void {
   db.run(
-    `INSERT INTO audit (ts, request_id, query, retrieval, degraded_from, degradation_reason, candidates, latency_ms, project)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit (ts, request_id, query, retrieval, degraded_from, degradation_reason, candidates, latency_ms, project, project_source)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.ts,
       row.request_id ?? null,
@@ -197,6 +206,7 @@ export function insertAudit(db: Database, row: AuditInsert): void {
       JSON.stringify(row.candidates),
       row.latency_ms,
       row.project ?? null,
+      row.project ? (row.project_source ?? null) : null,
     ],
   );
 }
@@ -224,12 +234,13 @@ export interface FetchInsert {
   resolve_audit_id?: number | null;
   rank_at_resolve?: number | null;
   project?: string | null;
+  project_source?: "connection" | "argument" | null;
 }
 
 export function insertFetch(db: Database, row: FetchInsert): number {
   const result = db.run(
-    `INSERT INTO fetch (ts, skill_id, request_id, resolve_audit_id, rank_at_resolve, project)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO fetch (ts, skill_id, request_id, resolve_audit_id, rank_at_resolve, project, project_source)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
       row.ts,
       row.skill_id,
@@ -237,6 +248,7 @@ export function insertFetch(db: Database, row: FetchInsert): number {
       row.resolve_audit_id ?? null,
       row.rank_at_resolve ?? null,
       row.project ?? null,
+      row.project ? (row.project_source ?? null) : null,
     ],
   );
   return Number(result.lastInsertRowid);

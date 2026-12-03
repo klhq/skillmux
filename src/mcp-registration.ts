@@ -47,11 +47,13 @@ export async function registerMcpServer(
     cwd?: string;
     /** Register this shared HTTP endpoint instead of a local `skillmux serve` process. */
     remote?: McpRemote;
+    /** For a project-scoped local server: the label its calls are recorded under. */
+    projectLabel?: string;
   } = {},
 ): Promise<McpRegistrationResult> {
   const entry = getAgentDefinition(agent).mcpRegistration;
   const scope = options.scope ?? "user";
-  const args = entry?.buildArgs(scope, options.remote);
+  const args = entry?.buildArgs(scope, options.remote, options.projectLabel);
   if (!entry || !args) {
     return {
       agent,
@@ -70,11 +72,16 @@ export async function registerMcpServer(
         : await new Response(proc.stderr).text();
     const exitCode = await proc.exited;
     if (exitCode !== 0) {
+      const message = stderrText.trim() || `${entry.command} exited with code ${exitCode}`;
+      // An existing project entry is left alone: it may hold settings the user chose. Say how to
+      // replace it, since one registered before project labels has none.
+      const replaceable = scope === "project" && /already exists/i.test(message);
       return {
         agent,
         ok: false,
-        error:
-          stderrText.trim() || `${entry.command} exited with code ${exitCode}`,
+        error: replaceable
+          ? `${message} (to replace it, for example to add the project label, run "${entry.command} mcp remove -s project skillmux" and register again)`
+          : message,
       };
     }
     return { agent, ok: true };

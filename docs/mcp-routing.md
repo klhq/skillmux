@@ -113,6 +113,24 @@ the project of the resolve its `request_id` names. Attachment reads (a
 `fetch_skill` call with `path`) are not attributed, just as they do not count
 toward skill adoption.
 
+A client that connects to skillmux directly can set the label on the
+connection instead, so it no longer depends on the model sending it:
+
+- over HTTP, an `X-Skillmux-Project` header, or a `project` query parameter on
+  the endpoint URL (`http://host:3000/mcp?project=billing-api`);
+- over stdio, a `SKILLMUX_PROJECT` variable in the server's environment.
+
+A connection label is configuration, so it wins over the argument, and it is
+normalized the same way. A header may carry any script as UTF-8. A header that
+leaves no usable label does not hide the URL parameter. `skillmux project init
+--register-mcp` sets the label to the project directory's name in the
+`.mcp.json` it writes for Claude Code: `SKILLMUX_PROJECT` for a local server,
+or the header for a remote endpoint. It does not replace an existing `skillmux`
+entry. To add the label to one registered earlier, run `claude mcp remove -s
+project skillmux` and register again. Behind a gateway that shares one skillmux among projects, set
+no connection label and rely on the argument. The audit log records which
+source supplied each label.
+
 Skillmux returns a ranked candidates response:
 
 ```json
@@ -300,7 +318,8 @@ Each resolve request records:
 - degradation metadata (`degraded_from`, `degradation_reason`) when degraded;
 - candidates with scores;
 - latency in milliseconds;
-- the normalized `project` label, or null when the caller sent none.
+- the normalized `project` label, or null when the caller sent none;
+- `project_source`: `connection` or `argument`, or null without a label.
 
 Each fetch request records:
 
@@ -308,7 +327,8 @@ Each fetch request records:
 - the `request_id` supplied by the caller, or null when absent, unknown, or malformed;
 - the originating resolve's audit row id, or null when the fetch is uncorrelated;
 - `rank_at_resolve`: the fetched skill's rank in that resolve's shortlist, or null when the fetch is uncorrelated or the skill was absent from that shortlist;
-- the normalized `project` label, or null when the caller sent none.
+- the normalized `project` label, or null when the caller sent none;
+- `project_source`: `connection` or `argument`, or null without a label.
 
 Each successful attachment read records a separate `file_fetch` row with its
 timestamp, skill ID, path, SHA-256, byte length, optional `request_id`, and

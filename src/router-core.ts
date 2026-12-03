@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, lstatSync, watch } from "node:fs";
 import { join } from "node:path";
 import { buildAuditRow } from "./audit";
-import { normalizeProjectLabel } from "./project-label";
+import { chooseProjectLabel } from "./project-label";
 import { embeddingDimension, embeddingFingerprint, expandHome, loadConfig } from "./config";
 import { RemoteInferenceError } from "./clients";
 import { log } from "./logger";
@@ -473,7 +473,7 @@ async function resolveSkillLocked(input: ResolveSkillInput): Promise<ResolveResu
     }));
 
   const requestId = crypto.randomUUID();
-  const project = normalizeProjectLabel(input.project);
+  const label = chooseProjectLabel(input.connection_project, input.project);
 
   const result: ResolveResult = {
     request_id: requestId,
@@ -499,7 +499,7 @@ async function resolveSkillLocked(input: ResolveSkillInput): Promise<ResolveResu
       degradation_reason: retrievalResult.degradation_reason ?? null,
       candidates: candidates.map((c) => ({ skill_id: c.skill_id, score: c.score })),
       latency_ms: Math.round(performance.now() - t0),
-      ...(project ? { project } : {}),
+      ...(label ?? {}),
     }),
   );
 
@@ -720,7 +720,7 @@ async function fetchSkillLocked(input: FetchSkillInput): Promise<FetchSkillResul
     request_id: input.request_id ?? null,
     resolve_audit_id: resolveAuditId,
     rank_at_resolve: rankAtResolve,
-    project: normalizeProjectLabel(input.project),
+    ...(chooseProjectLabel(input.connection_project, input.project) ?? {}),
   });
 
   return { ...result, fetch_id: fetchId, correlation };
