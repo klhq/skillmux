@@ -24,7 +24,7 @@ import { skillCount } from "./db-index";
 import { computeNativeBaseline, getStatsWithSavings } from "./context-savings";
 import { parseSince, SINCE_PATTERN } from "./stats";
 import { countPrunable, insertAdminAuditRow, pruneAuditBefore, type AdminAuditChange } from "./db";
-import { buildPromotedCases, evalVault, queryPromotableFetches } from "./eval";
+import { buildPromotedCases, evalVault, parseEvalCases, queryPromotableFetches, type EvalCase } from "./eval";
 import { MetricsRegistry } from "./metrics";
 import { FETCH_SKILL_TOOL, RESOLVE_SKILL_TOOL } from "./tool-defs";
 import { ReadinessState } from "./readiness";
@@ -886,7 +886,30 @@ export async function startServer(opts?: {
             }
 
             if (req.method === "POST" && url.pathname === "/admin/v1/eval") {
-              const report = await evalVault();
+              // An empty body or {} runs the bundled cases; {"cases": [...]} runs the caller's own.
+              // Anything else is refused, so a misshapen body never gets a report on the wrong cases.
+              let cases: EvalCase[] | undefined;
+              try {
+                const text = await req.text();
+                const body: unknown = text.trim() ? JSON.parse(text) : {};
+                if (typeof body !== "object" || body === null || Array.isArray(body)) {
+                  throw new Error('Request body must be an object: {} or {"cases": [...]}');
+                }
+                const keys = Object.keys(body);
+                if (keys.some((key) => key !== "cases")) {
+                  throw new Error(`Unknown field '${keys.find((key) => key !== "cases")}'; the body takes only 'cases'`);
+                }
+                if ("cases" in body) cases = parseEvalCases(body.cases);
+              } catch (err: any) {
+                return new Response(
+                  JSON.stringify({
+                    error: err instanceof SyntaxError ? "INVALID_JSON" : "INVALID_EVAL_CASES",
+                    message: err instanceof SyntaxError ? "Request body must be valid JSON" : err.message,
+                  }),
+                  { status: 400, headers },
+                );
+              }
+              const report = await evalVault(cases);
               return new Response(JSON.stringify(report), {
                 status: 200,
                 headers,

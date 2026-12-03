@@ -3,8 +3,14 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  bestRelevantRank,
   buildPromotedCases,
+  compareWithBaseline,
   computeRankingMetrics,
+  computeSplitMetrics,
+  parseBaselineReport,
+  type EvalCaseResult,
+  type EvalReport,
   evalVault,
   summarizeDegradation,
   waitForRetrievalReady,
@@ -17,6 +23,7 @@ import {
 } from "../src/eval";
 import { getAuditRowByRequestId, insertAudit, insertFetch, openAudit } from "../src/db";
 import { backfillEmbeddings, configure, rebuildIndex } from "../src/router-core";
+import { renderEvalReport } from "../src/commands/eval";
 import type { Config } from "../src/types";
 
 const tmp = mkdtempSync(join(tmpdir(), "skillmux-eval-"));
@@ -97,6 +104,10 @@ describe("ranking evaluation dataset parsing", () => {
     const path = join(tmp, "invalid-queries.json");
     writeFileSync(path, JSON.stringify([{ query: "", relevant_skill_ids: [] }]));
     expect(() => loadEvalCases(path)).toThrow();
+  });
+
+  test("rejects an empty split", () => {
+    expect(() => parseEvalCases([{ query: "q", split: " ", relevant_skill_ids: ["x"] }])).toThrow(/split/);
   });
 
   test("rejects empty or duplicate relevant skill IDs", () => {
@@ -399,5 +410,127 @@ describe("eval degradation summary and readiness", () => {
     let embedCalls = 0;
     await waitForRetrievalReady({ embed: async () => { embedCalls++; return []; } }, { timeoutMs: 1000, intervalMs: 5 });
     expect(embedCalls).toBe(1);
+  });
+});
+
+describe("per-split metrics", () => {
+  const cases: EvalCase[] = [
+    { query: "a", split: "tune", relevant_skill_ids: ["x"] },
+    { query: "b", split: "tune", relevant_skill_ids: ["y"] },
+    { query: "c", split: "holdout", relevant_skill_ids: ["z"] },
+    { query: "d", relevant_skill_ids: ["x"] },
+    { query: "e", relevant_skill_ids: [] },
+  ];
+  const hybrid = [["x"], ["w", "y"], ["w"], ["w", "w2", "x"], ["x"]];
+  const lexical = [["w", "x"], ["y"], ["z"], [], []];
+
+  test("scores each split on its own and groups cases without a split under unsplit", () => {
+    const bySplit = computeSplitMetrics(lexical, hybrid, cases);
+    expect(Object.keys(bySplit).sort()).toEqual(["holdout", "tune", "unsplit"]);
+    expect(bySplit.tune!.queries).toBe(2);
+    expect(bySplit.tune!.hybrid.mrr).toBeCloseTo((1 + 1 / 2) / 2);
+    expect(bySplit.tune!.lexical.mrr).toBeCloseTo((1 / 2 + 1) / 2);
+    expect(bySplit.holdout!.hybrid.recall_at_5).toBe(0);
+    expect(bySplit.holdout!.lexical.recall_at_5).toBe(1);
+    expect(bySplit.unsplit).toMatchObject({ queries: 2, judged_queries: 1 });
+    expect(bySplit.unsplit!.hybrid.mrr).toBeCloseTo(1 / 3);
+  });
+
+  test("leaves the overall metrics as the whole case set scores them", () => {
+    const overall = computeRankingMetrics(hybrid, cases);
+    expect(overall.mrr).toBeCloseTo((1 + 1 / 2 + 0 + 1 / 3) / 4);
+  });
+
+  test("evalVault reports by_split and each case's split and best rank", async () => {
+    const report = await evalVault([
+      { query: "why did my container stop", split: "tune", relevant_skill_ids: ["docker-manager"] },
+      { query: "resize an image file", split: "holdout", relevant_skill_ids: ["image-processing"] },
+      { query: "unlabelled query", relevant_skill_ids: [] },
+    ]);
+    expect(Object.keys(report.by_split!).sort()).toEqual(["holdout", "tune", "unsplit"]);
+    expect(report.by_split!.tune!.hybrid.mrr).toBe(1);
+    expect(report.cases![0]).toMatchObject({ split: "tune", best_rank: 1 });
+    expect(report.cases![2]!.split).toBeUndefined();
+    expect(report.cases![2]!.best_rank).toBeNull();
+  });
+});
+
+describe("baseline comparison", () => {
+  const result = (query: string, best_rank: number | null, split?: string): EvalCaseResult => ({
+    query,
+    ...(split ? { split } : {}),
+    relevant_skill_ids: ["x"],
+    best_rank,
+    retrieval: "hybrid",
+    latency_ms: 0,
+    recall_settings: { k_lexical: 1, k_vector: 1, k_rerank: 1 },
+    candidates: [],
+  });
+
+  test("bestRelevantRank is 1-based and null when no relevant skill is ranked", () => {
+    expect(bestRelevantRank(["a", "b", "x"], ["x", "y"])).toBe(3);
+    expect(bestRelevantRank(["a"], ["x"])).toBeNull();
+    expect(bestRelevantRank(["a"], [])).toBeNull();
+  });
+
+  test("lists moved cases, skips equal ranks, and reports added and removed cases", () => {
+    const changes = compareWithBaseline(
+      [result("moved up", 1, "tune"), result("same", 2), result("new case", 4), result("dropped out", null)],
+      [result("Moved  Up", 11, "tune"), result("same", 2), result("old case", 5), result("dropped out", 3)],
+    );
+    expect(changes).toEqual([
+      { query: "moved up", split: "tune", change: "changed", baseline_rank: 11, rank: 1 },
+      { query: "new case", change: "added", baseline_rank: null, rank: 4 },
+      { query: "dropped out", change: "changed", baseline_rank: 3, rank: null },
+      { query: "old case", change: "removed", baseline_rank: 5, rank: null },
+    ]);
+  });
+
+  test("pairs repeated queries in file order", () => {
+    const changes = compareWithBaseline([result("q", 1), result("q", 2), result("q", 3)], [result("q", 1), result("q", 5)]);
+    expect(changes).toEqual([
+      { query: "q", change: "changed", baseline_rank: 5, rank: 2 },
+      { query: "q", change: "added", baseline_rank: null, rank: 3 },
+    ]);
+  });
+
+  test("refuses a baseline that is not a report or predates per-case ranks", () => {
+    expect(() => parseBaselineReport([])).toThrow("not an eval report");
+    const metrics = { recall_at_5: 0, recall_at_10: 0, mrr: 0, ndcg_at_10: 0 };
+    const old = { queries: 1, lexical: metrics, hybrid: metrics, cases: [{ query: "q", candidates: [] }] };
+    expect(() => parseBaselineReport(old)).toThrow("predates per-case ranks");
+    const current = { ...old, by_split: {}, cases: [{ query: "q", best_rank: null }] };
+    expect(() => parseBaselineReport(current)).not.toThrow();
+    expect(parseBaselineReport({ ok: true, context: "local", data: current }).cases?.[0]?.query).toBe("q");
+    expect(() => parseBaselineReport({ ok: true, data: old })).toThrow("predates per-case ranks");
+    // Shapes that would otherwise pass and then crash the output after a full run.
+    expect(() => parseBaselineReport({ ...current, lexical: {} })).toThrow("not an eval report");
+    expect(() => parseBaselineReport({ ...current, by_split: { tune: { lexical: metrics } } })).toThrow('split "tune"');
+    expect(() => parseBaselineReport({ ...current, cases: [{ query: "q", best_rank: "3" }] })).toThrow("invalid best_rank");
+  });
+
+  test("the human report shows both runs per split and the moved cases", () => {
+    const metrics = (mrr: number) => ({ recall_at_5: 1, recall_at_10: 1, mrr, ndcg_at_10: 1 });
+    const report = (mrr: number, splits: string[]): EvalReport => ({
+      queries: 1,
+      judged_queries: 1,
+      unjudged_queries: 0,
+      degraded_cases: 0,
+      degradation_reasons: {},
+      lexical: metrics(mrr),
+      hybrid: metrics(mrr),
+      by_split: Object.fromEntries(splits.map((s) => [s, { queries: 1, judged_queries: 1, lexical: metrics(mrr), hybrid: metrics(mrr) }])),
+    });
+    const lines = renderEvalReport(report(1, ["unsplit", "tune"]), report(0.5, ["tune", "holdout"]), [
+      { query: "moved up", split: "tune", change: "changed", baseline_rank: 11, rank: 1 },
+      { query: "gone", change: "removed", baseline_rank: 5, rank: null },
+    ]);
+    const text = lines.join("\n");
+    expect(lines).toContain("hybrid MRR:        1.000 (baseline 0.500)");
+    expect(text.indexOf("split holdout: not in this run")).toBeLessThan(text.indexOf("split tune:"));
+    expect(text.indexOf("split tune:")).toBeLessThan(text.indexOf("split unsplit:"));
+    expect(text).toContain("  hybrid baseline    recall@5 1.000  recall@10 1.000  MRR 0.500");
+    expect(text).toMatch(/11 -> 1 +\[tune\] moved up/);
+    expect(text).toMatch(/5 -> - +removed gone/);
   });
 });

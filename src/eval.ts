@@ -47,8 +47,12 @@ export function parseEvalCases(raw: unknown): EvalCase[] {
     if (new Set(relevantSkillIds).size !== relevantSkillIds.length) {
       throw new Error(`Eval case at index ${i} has invalid 'relevant_skill_ids': duplicate IDs are not allowed`);
     }
-    if ("split" in item && (item as any).split !== undefined && typeof (item as any).split !== "string") {
-      throw new Error(`Eval case at index ${i} has invalid 'split': must be a string if present`);
+    if (
+      "split" in item &&
+      (item as any).split !== undefined &&
+      (typeof (item as any).split !== "string" || (item as any).split.trim().length === 0)
+    ) {
+      throw new Error(`Eval case at index ${i} has invalid 'split': must be a non-empty string if present`);
     }
     result.push({
       query: (item as any).query,
@@ -143,7 +147,13 @@ export interface CandidateEvalDetail {
 
 export interface EvalCaseResult {
   query: string;
+  split?: string;
   relevant_skill_ids: string[];
+  /**
+   * 1-based position of the first relevant skill in the delivered (hybrid) ranking, or null when
+   * none was delivered or the case is unjudged. Absent in reports from servers before by_split.
+   */
+  best_rank?: number | null;
   retrieval: string;
   degraded_from?: string | null;
   degradation_reason?: string | null;
@@ -166,7 +176,144 @@ export interface EvalReport {
   degradation_reasons: Record<string, number>;
   lexical: EvalMetrics;
   hybrid: EvalMetrics;
+  /**
+   * Metrics per case split; cases without one are grouped under "unsplit", together with any case
+   * that names that split. Absent from older servers.
+   */
+  by_split?: Record<string, SplitReport>;
   cases?: EvalCaseResult[];
+}
+
+export const UNSPLIT = "unsplit";
+
+export interface SplitReport {
+  queries: number;
+  judged_queries: number;
+  lexical: EvalMetrics;
+  hybrid: EvalMetrics;
+}
+
+function isJudged(c: EvalCase): boolean {
+  return Array.isArray(c.relevant_skill_ids) && c.relevant_skill_ids.length > 0;
+}
+
+/** Scores each split on its own, with the same metrics as the whole run. */
+export function computeSplitMetrics(
+  lexicalRankings: string[][],
+  hybridRankings: string[][],
+  cases: EvalCase[],
+): Record<string, SplitReport> {
+  const groups = new Map<string, number[]>();
+  cases.forEach((c, i) => {
+    const key = c.split ?? UNSPLIT;
+    const group = groups.get(key);
+    if (group) group.push(i);
+    else groups.set(key, [i]);
+  });
+  const result: Record<string, SplitReport> = {};
+  for (const [split, indices] of groups) {
+    const subset = indices.map((i) => cases[i]!);
+    result[split] = {
+      queries: subset.length,
+      judged_queries: subset.filter(isJudged).length,
+      lexical: computeRankingMetrics(indices.map((i) => lexicalRankings[i] ?? []), subset),
+      hybrid: computeRankingMetrics(indices.map((i) => hybridRankings[i] ?? []), subset),
+    };
+  }
+  return result;
+}
+
+/** 1-based rank of the first relevant skill, or null when none is ranked or the case is unjudged. */
+export function bestRelevantRank(ranking: string[], relevantSkillIds: string[]): number | null {
+  const relevant = new Set(relevantSkillIds);
+  const index = ranking.findIndex((id) => relevant.has(id));
+  return index >= 0 ? index + 1 : null;
+}
+
+export interface EvalChange {
+  query: string;
+  split?: string;
+  /** changed: in both runs with a different best rank; added or removed: in one run only. */
+  change: "changed" | "added" | "removed";
+  baseline_rank: number | null;
+  rank: number | null;
+}
+
+/**
+ * Reads a report written by `skillmux eval --json` for use as a baseline. It needs the per-case
+ * best_rank and by_split that this version records, so a report from an older version is refused
+ * rather than compared as if every case had moved.
+ */
+function isMetrics(value: unknown): value is EvalMetrics {
+  if (typeof value !== "object" || value === null) return false;
+  const metrics = value as Record<string, unknown>;
+  return (["recall_at_5", "recall_at_10", "mrr", "ndcg_at_10"] as const).every((key) => typeof metrics[key] === "number");
+}
+
+export function parseBaselineReport(raw: unknown): EvalReport {
+  // `eval --json` wraps the report in the CLI's { ok, data } envelope; a bare report is accepted too.
+  const unwrapped = typeof raw === "object" && raw !== null && "data" in raw && "ok" in raw ? (raw as { data: unknown }).data : raw;
+  const report = unwrapped as Partial<EvalReport> | null;
+  if (
+    typeof report !== "object" ||
+    report === null ||
+    !Array.isArray(report.cases) ||
+    !isMetrics(report.lexical) ||
+    !isMetrics(report.hybrid)
+  ) {
+    throw new Error("baseline is not an eval report; write one with skillmux eval --json");
+  }
+  if (
+    typeof report.by_split !== "object" ||
+    report.by_split === null ||
+    report.cases.some((c) => typeof c?.query !== "string" || c.best_rank === undefined)
+  ) {
+    throw new Error("baseline predates per-case ranks; rerun the baseline with this version of skillmux eval --json");
+  }
+  for (const [split, entry] of Object.entries(report.by_split)) {
+    if (!isMetrics(entry?.lexical) || !isMetrics(entry?.hybrid)) {
+      throw new Error(`baseline split "${split}" is missing its metrics`);
+    }
+  }
+  for (const c of report.cases) {
+    if (c.best_rank !== null && !(Number.isInteger(c.best_rank) && c.best_rank! > 0)) {
+      throw new Error(`baseline case "${c.query}" has an invalid best_rank`);
+    }
+  }
+  return report as EvalReport;
+}
+
+/**
+ * Lists the cases whose best relevant rank moved between the baseline and this run, in the
+ * order of this run, followed by baseline cases this run no longer has. Cases are matched by
+ * query text, after the whitespace and case normalization promote uses; repeated queries pair
+ * up in file order.
+ */
+export function compareWithBaseline(current: EvalCaseResult[], baseline: EvalCaseResult[]): EvalChange[] {
+  const pending = new Map<string, EvalCaseResult[]>();
+  for (const c of baseline) {
+    const key = normalizeQuery(c.query);
+    const group = pending.get(key);
+    if (group) group.push(c);
+    else pending.set(key, [c]);
+  }
+  const changes: EvalChange[] = [];
+  const split = (c: EvalCaseResult) => (c.split !== undefined ? { split: c.split } : {});
+  for (const c of current) {
+    const rank = c.best_rank ?? null;
+    const before = pending.get(normalizeQuery(c.query))?.shift();
+    if (!before) {
+      changes.push({ query: c.query, ...split(c), change: "added", baseline_rank: null, rank });
+    } else if ((before.best_rank ?? null) !== rank) {
+      changes.push({ query: c.query, ...split(c), change: "changed", baseline_rank: before.best_rank ?? null, rank });
+    }
+  }
+  for (const left of pending.values()) {
+    for (const c of left) {
+      changes.push({ query: c.query, ...split(c), change: "removed", baseline_rank: c.best_rank ?? null, rank: null });
+    }
+  }
+  return changes;
 }
 
 export function computeRankingMetrics(rankings: string[][], cases: EvalCase[]): EvalMetrics {
@@ -327,7 +474,9 @@ export async function evalVault(
 
     caseResults.push({
       query: evalCase.query,
+      ...(evalCase.split !== undefined ? { split: evalCase.split } : {}),
       relevant_skill_ids: evalCase.relevant_skill_ids,
+      best_rank: bestRelevantRank(hybridRankings[hybridRankings.length - 1]!, evalCase.relevant_skill_ids),
       retrieval: retrievalResult.retrieval,
       degraded_from: retrievalResult.degraded_from ?? null,
       degradation_reason: retrievalResult.degradation_reason ?? null,
@@ -341,9 +490,7 @@ export async function evalVault(
     });
   }
 
-  const judged_queries = cases.filter(
-    (c) => c.relevant_skill_ids && c.relevant_skill_ids.length > 0,
-  ).length;
+  const judged_queries = cases.filter(isJudged).length;
   const unjudged_queries = cases.length - judged_queries;
 
   return {
@@ -353,6 +500,7 @@ export async function evalVault(
     ...summarizeDegradation(caseResults),
     lexical: computeRankingMetrics(lexicalRankings, cases),
     hybrid: computeRankingMetrics(hybridRankings, cases),
+    by_split: computeSplitMetrics(lexicalRankings, hybridRankings, cases),
     cases: caseResults,
   };
 }

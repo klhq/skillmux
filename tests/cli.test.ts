@@ -3136,8 +3136,81 @@ describe("Remote Target Parity CLI (Bucket B) (AC3-9)", () => {
       { HOME: localHome, TEST_BUCKET_B_ADMIN_TOKEN: adminToken },
     );
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("holdout queries:");
+    expect(result.stdout).toMatch(/^queries:/m);
     expect(result.stdout).toContain("lexical recall@5:");
+  });
+
+  test("remote eval sends a local case file and compares with a baseline report", async () => {
+    const vars = { HOME: localHome, TEST_BUCKET_B_ADMIN_TOKEN: adminToken };
+    const casesPath = join(localHome, "cases.json");
+    const baselinePath = join(localHome, "baseline.json");
+    writeFileSync(casesPath, JSON.stringify([
+      { query: "remote test", split: "tune", relevant_skill_ids: ["remote-skill"] },
+      { query: "nothing matches this", split: "holdout", relevant_skill_ids: ["missing-skill"] },
+    ]));
+
+    const first = await runCliEnv(["eval", "--context", "remote-test", "--cases", casesPath, "--json"], vars);
+    expect(first.exitCode).toBe(0);
+    const report = JSON.parse(first.stdout).data;
+    expect(report.queries).toBe(2);
+    expect(Object.keys(report.by_split).sort()).toEqual(["holdout", "tune"]);
+    expect(report.cases[0]).toMatchObject({ query: "remote test", best_rank: 1 });
+    writeFileSync(baselinePath, first.stdout);
+
+    writeFileSync(casesPath, JSON.stringify([
+      { query: "remote test", split: "tune", relevant_skill_ids: ["remote-skill"] },
+      { query: "a new remote test case", split: "holdout", relevant_skill_ids: ["remote-skill"] },
+    ]));
+    const second = await runCliEnv(
+      ["eval", "--context", "remote-test", "--cases", casesPath, "--baseline", baselinePath, "--json"],
+      vars,
+    );
+    expect(second.exitCode).toBe(0);
+    const compared = JSON.parse(second.stdout).data;
+    expect(compared.changes.map((c: { change: string }) => c.change)).toEqual(["added", "removed"]);
+    expect(compared.baseline.by_split.tune).toBeDefined();
+
+    const human = await runCliEnv(["eval", "--context", "remote-test", "--cases", casesPath, "--baseline", baselinePath], vars);
+    expect(human.exitCode).toBe(0);
+    expect(human.stdout).toMatch(/^hybrid MRR: +\d\.\d{3} \(baseline \d\.\d{3}\)$/m);
+    expect(human.stdout).toContain("split holdout:");
+    expect(human.stdout).toMatch(/- -> 1 +added \[holdout\] a new remote test case/);
+  });
+
+  test("eval --cases against a server that ignores the cases says to upgrade the server", async () => {
+    const metrics = { recall_at_5: 1, recall_at_10: 1, mrr: 1, ndcg_at_10: 1 };
+    const oldServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.json({ queries: 9, judged_queries: 9, unjudged_queries: 0, degraded_cases: 0, degradation_reasons: {}, lexical: metrics, hybrid: metrics }),
+    });
+    try {
+      const casesPath = join(localHome, "old-server-cases.json");
+      writeFileSync(casesPath, JSON.stringify([{ query: "q", relevant_skill_ids: ["x"] }]));
+      const result = await runCliEnv(["eval", "--server", `http://127.0.0.1:${oldServer.port}`, "--cases", casesPath], { HOME: localHome });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("upgrade the server");
+      expect(result.stderr).not.toContain("embeddings client");
+    } finally {
+      oldServer.stop(true);
+    }
+  });
+
+  test("eval refuses a missing case file or a baseline without per-case ranks before running", async () => {
+    const vars = { HOME: localHome, TEST_BUCKET_B_ADMIN_TOKEN: adminToken };
+    const missing = await runCliEnv(["eval", "--context", "remote-test", "--cases", join(localHome, "absent.json")], vars);
+    expect(missing.exitCode).not.toBe(0);
+    expect(missing.stderr).toContain("--cases");
+
+    const oldBaseline = join(localHome, "old-baseline.json");
+    const metrics = { recall_at_5: 0, recall_at_10: 0, mrr: 0, ndcg_at_10: 0 };
+    writeFileSync(oldBaseline, JSON.stringify({ queries: 1, lexical: metrics, hybrid: metrics, cases: [{ query: "q" }] }));
+    const old = await runCliEnv(["eval", "--context", "remote-test", "--baseline", oldBaseline], vars);
+    expect(old.exitCode).not.toBe(0);
+    expect(old.stderr).toContain("predates per-case ranks");
+
+    const noValue = await runCliEnv(["eval", "--context", "remote-test", "--cases"], vars);
+    expect(noValue.exitCode).toBe(2);
   });
 
   test("remote eval promote sources candidates from server and writes to local file (AC7, AC8)", async () => {
@@ -4489,7 +4562,7 @@ describe("skillmux eval CLI", () => {
     try {
       const res = await runCliEnv(["eval"], { SKILLMUX_CONFIG: evalConfigPath });
       expect(res.exitCode).toBe(0);
-      expect(res.stdout).toContain("holdout queries:");
+      expect(res.stdout).toMatch(/^queries:/m);
       expect(res.stdout).toContain("judged queries:");
       expect(res.stdout).toContain("unjudged queries:");
       expect(res.stdout).toContain("lexical recall@5:");

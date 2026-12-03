@@ -395,6 +395,43 @@ describe("Admin HTTP Control Plane (/admin/v1/*) (AC7, AC8, AC9, AC10)", () => {
       expect(report.hybrid).toBeDefined();
     });
 
+    it("POST /admin/v1/eval runs the cases in the body and rejects malformed ones", async () => {
+      const config = await getTestConfig(true);
+      serverHandle = await startServer({ transport: "http", port: 0, config });
+      const post = (body: string) =>
+        fetch(`http://127.0.0.1:${serverHandle!.port}/admin/v1/eval`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+          body,
+        });
+
+      const res = await post(JSON.stringify({ cases: [{ query: "posted case", split: "holdout", relevant_skill_ids: ["x"] }] }));
+      expect(res.status).toBe(200);
+      const report = await res.json();
+      expect(report.queries).toBe(1);
+      expect(report.cases[0].query).toBe("posted case");
+      expect(Object.keys(report.by_split)).toEqual(["holdout"]);
+
+      const bad = await post(JSON.stringify({ cases: [{ query: "", relevant_skill_ids: [] }] }));
+      expect(bad.status).toBe(400);
+      expect((await bad.json()).error).toBe("INVALID_EVAL_CASES");
+
+      const notJson = await post("{");
+      expect(notJson.status).toBe(400);
+      expect((await notJson.json()).error).toBe("INVALID_JSON");
+
+      // A bare case array or a misnamed field would otherwise run the bundled cases.
+      for (const body of [JSON.stringify([{ query: "q", relevant_skill_ids: ["x"] }]), JSON.stringify({ case: [] }), "3"]) {
+        const refused = await post(body);
+        expect(refused.status).toBe(400);
+        expect((await refused.json()).error).toBe("INVALID_EVAL_CASES");
+      }
+
+      const bundled = await post("{}");
+      expect(bundled.status).toBe(200);
+      expect((await bundled.json()).cases[0].query).not.toBe("posted case");
+    });
+
     it("POST /admin/v1/eval/promote returns candidate cases without mutating (AC7, AC10)", async () => {
       const config = await getTestConfig(true);
       const auditDb = openAudit(TEST_STATE);

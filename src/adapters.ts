@@ -80,7 +80,8 @@ export interface ContextAdapter {
   getStats(since: string): Promise<StatsResponse>;
   auditPrune(opts?: AuditPruneOptions): Promise<AuditPruneResult>;
   auditCount(older_than?: string): Promise<AuditPruneResult>;
-  evalRun(): Promise<EvalReport>;
+  /** Runs the given cases, or the bundled ones when omitted. */
+  evalRun(cases?: EvalCase[]): Promise<EvalReport>;
   evalPromote(since: string): Promise<EvalCase[]>;
   /** Uploads a packed vault to a server. Only a remote context can do this. */
   vaultPush(body: Uint8Array, opts?: { dryRun?: boolean }): Promise<VaultPushResponse>;
@@ -245,8 +246,8 @@ export class LocalAdapter implements ContextAdapter {
     );
   }
 
-  async evalRun(): Promise<EvalReport> {
-    return evalVault();
+  async evalRun(cases?: EvalCase[]): Promise<EvalReport> {
+    return evalVault(cases);
   }
 
   async evalPromote(since: string): Promise<EvalCase[]> {
@@ -531,13 +532,18 @@ export class RemoteAdapter implements ContextAdapter {
     return this.auditPrune({ older_than, dry_run: true });
   }
 
-  async evalRun(): Promise<EvalReport> {
+  async evalRun(cases?: EvalCase[]): Promise<EvalReport> {
     const { status, data } = await this.fetchJson("/admin/v1/eval", {
       method: "POST",
+      ...(cases ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cases }) } : {}),
     });
     if (status !== 200) {
       const message = typeof data === "object" ? data?.message || data?.error || JSON.stringify(data) : data;
       throw new Error(`Remote eval failed (${status}): ${message}`);
+    }
+    // A server without by_split also ignores the request body, so it ran its bundled cases.
+    if (cases && !(data as EvalReport).by_split) {
+      throw new Error("the server predates eval --cases and ran its bundled cases instead; upgrade the server");
     }
     return data as EvalReport;
   }

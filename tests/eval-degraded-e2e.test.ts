@@ -73,7 +73,7 @@ describe("skillmux eval with an unreachable reranker", () => {
     const result = await run(["eval"]);
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toMatch(/WARNING: \d+ of \d+ cases used degraded retrieval \(reranker_\w+=\d+/);
-    expect(result.stdout.indexOf("WARNING")).toBeLessThan(result.stdout.indexOf("holdout queries"));
+    expect(result.stdout.indexOf("WARNING")).toBeLessThan(result.stdout.search(/^queries:/m));
   });
 
   test("--allow-degraded exits 0 as the first argument and still reports the count", async () => {

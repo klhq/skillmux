@@ -191,8 +191,10 @@ review. If the shortlist is empty (`candidates: []`) or missing an expected skil
   [Fine-tuned and other models](configuration.md#fine-tuned-and-other-models));
 - increase candidate recall depth in `[recall]` (`k_lexical`, `k_vector`, or `k_rerank`);
 - compare `acceptance_rate` and `observed_mrr` in `skillmux report` before and
-  after a change. `skillmux eval` runs only the bundled `eval/queries.json`
-  dataset (see [Ranked-shortlist migration](ranked-shortlist-migration.md)).
+  after a change. To check a description edit against your own cases, run
+  `skillmux eval --cases <file> --json > before.json` before the edit and
+  `skillmux eval --cases <file> --baseline before.json` after it (see
+  [Ranking evaluation](cli.md#ranking-evaluation-skillmux-eval)).
 
 ### Server reports lexical mode
 

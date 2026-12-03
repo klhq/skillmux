@@ -602,6 +602,43 @@ target file; skipped counts are reported in the summary. Because promoted
 cases carry raw user queries, `eval promote` always prints a stderr warning.
 Both `--dry-run` and `--yes` behave as elsewhere in the CLI.
 
+### Ranking evaluation (`skillmux eval`)
+
+`skillmux eval` runs each case's query through retrieval and scores where the
+relevant skills land, for the lexical lane and for the delivered (hybrid)
+ranking. It reports recall@5, recall@10, MRR and nDCG@10.
+
+```sh
+# Run the bundled eval/queries.json, or your own case file
+skillmux eval
+skillmux eval --cases eval/observed.json
+
+# Tune a description: save a report, edit, then compare
+skillmux eval --cases my-cases.json --json > before.json
+skillmux eval --cases my-cases.json --baseline before.json
+```
+
+A case file is a JSON array of `{ query, relevant_skill_ids, split }` objects.
+`split` is optional. With a remote context, the CLI reads the file and sends
+the cases to the server.
+
+The report scores all judged cases together, and `by_split` scores each split
+on its own. Cases without a split are grouped under `unsplit`, together with
+any case that names that split. Keep the cases
+you tune descriptions against in one split, such as `tune`, and the ones you
+check them with in another, such as `holdout`. A change that lifts `tune` but
+not `holdout` fits the tuned queries rather than the skill.
+
+`--baseline <report.json>` takes a report written by `skillmux eval --json`
+and lists every case whose best relevant rank moved, such as `11 -> 1`. The
+rank is the position of the first relevant skill in the delivered ranking, and
+`-` means no relevant skill was ranked. Cases are matched by query text, with
+whitespace and case ignored. A case found in only one of the runs is listed as
+`added` or `removed`. The human output prints the baseline's metrics under
+each of this run's, and the JSON output adds `baseline` and `changes`. A
+baseline from a version before `--baseline` is refused, since it lacks the
+per-case ranks.
+
 ---
 
 ## Pushing a vault (`skillmux vault push`)
@@ -668,7 +705,7 @@ Requests require `Authorization: Bearer <token>` where `<token>` matches the env
 | `/admin/v1/config` | `PATCH` | Applies dotted-key updates; requires matching `If-Match` header |
 | `/admin/v1/audit/prune` | `POST` | Prunes audit/fetch/admin_audit rows older than cutoff; requires `confirm: true` unless `dry_run: true` |
 | `/admin/v1/vault` | `POST` | Replaces the served vault with an uploaded pack (`Content-Type: application/vnd.skillmux.vault-pack`); `?dry_run=1` validates and scans only. Off unless `server.admin.vault_push.enabled` is set |
-| `/admin/v1/eval` | `POST` | Runs vault ranking evaluation server-side and returns `EvalReport` |
+| `/admin/v1/eval` | `POST` | Runs vault ranking evaluation server-side and returns `EvalReport`; an optional `{ "cases": [...] }` body replaces the bundled cases |
 | `/admin/v1/eval/promote` | `POST` | Returns candidate promoted eval cases from the server's audit database; requires `since` |
 
 ### Remote command capabilities
@@ -679,7 +716,7 @@ Named CLI contexts (`--context <name>` or `--server <url>`) support the followin
 - `skillmux report --since <window>`: fetches usage and retrieval metrics from the remote server's `GET /stats`.
 - `skillmux audit prune [--older-than <window>] [--dry-run] [--yes]`: prunes or dry-run counts audit records on the remote server via `POST /admin/v1/audit/prune`.
 - `skillmux vault push [--vault <path>] [--dry-run] [--yes]`: packs the local vault and replaces the server's vault with it via `POST /admin/v1/vault`. See [Pushing a vault](#pushing-a-vault-skillmux-vault-push).
-- `skillmux eval`: executes ranking evaluation against the remote server's in-process runtime via `POST /admin/v1/eval`.
+- `skillmux eval`: executes ranking evaluation against the remote server's in-process runtime via `POST /admin/v1/eval`. `--cases` sends the local case file in the request, and `--baseline` compares on the client.
 - `skillmux eval promote --since <window>`: fetches promotable candidates from the remote server's audit db via `POST /admin/v1/eval/promote`, dedups against the local fixture file, and writes locally.
 - `skillmux doctor`: checks the remote server's three route tiers (`/health/ready`, `/status`, `/admin/v1/config`) one at a time, then compares the server's version and retrieval settings with this client's. It needs no local vault. See [Keeping client and server in step](deployment.md#keeping-client-and-server-in-step).
 
