@@ -169,12 +169,13 @@ export async function runAgent(
     const plans = [];
     for (const surface of resolveSyncSurfaces(manifest, config.agents)) {
       if (!existsSync(surface.dir)) continue;
-      const dirs = [surface.dir];
+      // A path can belong to several groups, but its pin directory is one directory.
+      const dirs = new Set([surface.dir]);
       for (const group of Object.values(surface.projectGroups)) {
         for (const projectPath of group.paths) {
           if (!existsSync(projectPath)) continue;
           const pinDir = resolveProjectPinDir(surface.dir, projectPath);
-          if (existsSync(pinDir)) dirs.push(pinDir);
+          if (existsSync(pinDir)) dirs.add(pinDir);
         }
       }
       for (const dir of dirs) {

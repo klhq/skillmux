@@ -507,7 +507,8 @@ export function syncProjectTargets(
       if (path.startsWith("~")) throw new Error(`project path "${path}" was not expanded; load the manifest with loadManifest`);
       if (!existsSync(path)) continue;
       const pinDir = resolveProjectPinDir(targetDir, path);
-      const entry = wanted.get(pinDir) ?? { path, groups: [], sources: {} };
+      // No prototype, so a skill id such as "constructor" is an ordinary key.
+      const entry = wanted.get(pinDir) ?? { path, groups: [], sources: Object.create(null) as Record<string, string[]> };
       wanted.set(pinDir, entry);
       if (!entry.groups.includes(group)) entry.groups.push(group);
       for (const skill of projectGroup.skills) {
