@@ -13,9 +13,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homeDirectory } from "./config";
 import { basename, join, relative } from "node:path";
-import { expandHome } from "./config";
 import { findSymlinks } from "./install";
 import { resolveSkillRoot } from "./vault";
 
@@ -457,7 +456,7 @@ export function restoreMonolith(targetDir: string, vaultPath: string): RestoreMo
 }
 
 export function resolveProjectPinDir(targetDir: string, path: string): string {
-  const rel = relative(homedir(), targetDir);
+  const rel = relative(homeDirectory(), targetDir);
   if (rel === "" || rel.startsWith("..")) {
     throw new Error(
       `target dir "${targetDir}" must be inside $HOME to compute a project pin dir (got relative path "${rel}")`,
@@ -494,11 +493,9 @@ export function syncProjectTargets(
 
   for (const [group, projectGroup] of Object.entries(projectGroups)) {
     for (const path of projectGroup.paths) {
-      // A leading ~ lets one entry name the same checkout on machines whose
-      // home directories differ. validateManifest expands it the same way.
-      const localPath = expandHome(path);
-      if (!existsSync(localPath)) continue;
-      const pinDir = resolveProjectPinDir(targetDir, localPath);
+      // Paths arrive resolved: loadManifest expanded any leading ~ already.
+      if (!existsSync(path)) continue;
+      const pinDir = resolveProjectPinDir(targetDir, path);
       const result = syncTarget(
         { vaultPath, targetDir: pinDir, targetName, coreSkillIds: projectGroup.skills, localVaultPaths },
         // Never adoptUnmarked: a pin directory is created only after its own approval.

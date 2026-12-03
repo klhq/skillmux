@@ -629,6 +629,8 @@ This section defines the manifest.
 Lives at the vault root (a legacy `skr.toml` is still read if present, never written):
 
 ```toml
+requires = ">=1.20.4"                # optional: oldest skillmux that may read this manifest
+
 [core]
 skills = ["csv-formatter"]           # pinned into every configured agent's directory; capped at 25 by default
 # limit = 30                        # optional: raise or lower that cap
@@ -644,12 +646,14 @@ associations. Which agents a machine runs lives in that machine's
 [`agents`](#agents), never here, so the manifest carries no hostnames and no
 directory paths.
 
+- `requires` (optional, a semver range such as `">=1.20.4"`): a skillmux that does not satisfy it refuses to read the manifest and names the version it needs, instead of quietly ignoring features it does not understand. Put it first in the file, before any table. A binary that predates this key rejects the manifest as having an unknown key, which also stops it, though with a less specific message.
 - `[core].skills`: symlinked into each configured agent's directory on `sync`. Capped at 25 skills unless `[core].limit` says otherwise; `sync` fails if a listed skill id isn't actually in the vault.
 - `[core].limit` (optional, positive integer): the cap on `[core].skills`. Absent means 25. Exceeding it fails with an error naming this key, because the cap is a budget on how much skill frontmatter every agent carries in its system prompt, not a structural limit. It lives in the manifest rather than machine config so the same manifest validates identically on every machine.
 - `[project.<group>].skills`: symlinked into `<path>/<agent directory relative to $HOME>` for each `paths` entry, for example `/Users/you/code/repo1/.claude/skills`. The agent directory must sit under `$HOME`, because `sync` derives the pin path from it. A skill can't appear in both `[core]` and the same `[project.*]` group.
 - `[project.<group>].agents`: the agents that should see the group's skills. `sync` matches by directory: a machine pins the group into each of its own agent directories that one of these agents reads. A project listing `opencode` therefore also reaches a machine that only runs `hermes`, since both read `~/.agents/skills`. `project init` and `project attach` always write this list, so an empty or missing list means you removed it and the group syncs nowhere.
 - `[project.<group>].paths` can list the same project's checkout on more than one machine (e.g. `["/home/alice/code/repo1", "/Users/alice/code/repo1"]`). `sync` silently skips any entry that doesn't exist on the machine it's running on (see below), so one shared manifest can span machines with different checkout locations without needing per-machine manifests.
-- A `paths` entry that starts with `~` is expanded against the home directory of the machine running `sync`, so `"~/code/repo1"` names the checkout at the same place under each machine's home. One such entry replaces a list of per-machine absolute paths whenever the checkouts sit at the same relative location.
+- A `paths` entry that starts with `~` is expanded against the home directory of the machine running `sync`, so `"~/code/repo1"` names the checkout at the same place under each machine's home. One such entry replaces a list of per-machine absolute paths whenever the checkouts sit at the same relative location. The expansion happens once, when the manifest is loaded, so `sync`, `doctor` and `agent rehome` all see the same absolute path. The file itself keeps the `~`, so `skillmux project` and `skillmux core` commands never write one machine's home into a shared manifest.
+- One missing path is normal. If none of the paths in the manifest exist on a machine, `sync` warns and `doctor` fails its `project_paths` check, because that almost always means a wrong path rather than a machine with no checkouts. `doctor` otherwise reports how many of each group's paths are present.
 
 **Pin/unpin without hand-editing.** `skillmux core pin`/`unpin` mutate `[core]` for you, and `skillmux project pin`/`unpin` mutate `[project.*]`, validating with the same rules `sync` enforces (skill must resolve from `vault_path`, no duplicate pins, `[core]` stays under its cap) before writing anything:
 

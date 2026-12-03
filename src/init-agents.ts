@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homeDirectory } from "./config";
 import { join } from "node:path";
 import { isAgentId, SUPPORTED_AGENT_IDS, type AgentId } from "./agent-ids";
 import { remoteAuthorizationHeader, type McpRemote } from "./mcp-remote";
@@ -294,7 +294,7 @@ export function detectInstalledAgents(
     exists?: (path: string) => boolean;
   } = {},
 ): DetectedAgent[] {
-  const home = options.home ?? homedir();
+  const home = options.home ?? homeDirectory();
   const codexHome = options.codexHome ?? join(home, ".codex");
   const exists = options.exists ?? existsSync;
   return SUPPORTED_AGENT_IDS.flatMap((agent) => {
@@ -319,7 +319,7 @@ function surfacePath(
 function defaultCodexHome(): string | undefined {
   const value = process.env.CODEX_HOME;
   if (!value) return undefined;
-  return value.startsWith("~") ? join(homedir(), value.slice(1)) : value;
+  return value.startsWith("~") ? join(homeDirectory(), value.slice(1)) : value;
 }
 
 /**
@@ -349,7 +349,7 @@ export function planAgentSurfaces(
     }
     return AGENTS[id];
   });
-  const home = options.home ?? homedir();
+  const home = options.home ?? homeDirectory();
   const codexHome = options.codexHome ?? defaultCodexHome();
   const surfaces = new Map<string, PlannedAgentSurface>();
 

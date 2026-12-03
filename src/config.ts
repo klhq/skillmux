@@ -225,7 +225,17 @@ export function rerankerFingerprint(config: Config): string | undefined {
 }
 
 export function expandHome(path: string): string {
-  return expandHomeFrom(path, homedir());
+  return expandHomeFrom(path, homeDirectory());
+}
+
+/**
+ * The user's home directory. Reads HOME at call time, because under Bun `os.homedir()` is
+ * fixed when the process starts and ignores a later `process.env.HOME` change. That lets
+ * tests point home at a temporary directory without `mock.module("node:os")`, which leaks
+ * into every other test file in the run.
+ */
+export function homeDirectory(): string {
+  return process.env.HOME || homedir();
 }
 
 /** expandHome against an explicit home directory, for callers that take one as an option. */

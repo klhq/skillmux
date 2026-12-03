@@ -6,11 +6,14 @@ import { describeDeployment, type DeploymentIdentity } from "./deployment";
 import { inspectPinIgnore } from "./git-exclude";
 import { hasEmbeddingPreset } from "./embedding-format";
 import {
-  parseManifest,
+  everyProjectPathMissing,
+  loadManifest,
+  NO_PROJECT_PATHS_MESSAGE,
+  summarizeProjectPaths,
   resolveManifestPath,
   resolveSyncSurfaces,
   validateManifest,
-  type Manifest,
+  type LoadedManifest,
 } from "./manifest";
 import { planSyncDrift, readSkillmuxMarker, resolveProjectPinDir } from "./sync";
 import type { Config } from "./types";
@@ -172,9 +175,9 @@ export async function diagnose(
     checks.push({ name: "manifest", ok: true, detail: "not yet initialized" });
   } else {
     try {
-      const manifest = parseManifest(await Bun.file(manifestPath).text());
+      const manifest = loadManifest(await Bun.file(manifestPath).text(), { home: environment.HOME });
       const localVaultPaths = config.local_vault_paths.map(expandHome);
-      validateManifest(manifest, vaultPath, localVaultPaths);
+      validateManifest(manifest, vaultPath, localVaultPaths, { home: environment.HOME });
       checks.push({ name: "manifest", ok: true, detail: manifestPath });
 
       // Agent directories are a local delivery concern: they say which directories on
@@ -183,6 +186,8 @@ export async function diagnose(
       // would report drift nobody in that deployment can or should act on.
       if (deployment.runtime === "host") {
         checks.push(...syncDriftChecks(vaultPath, manifest, config.agents, localVaultPaths, environment));
+        const projectPaths = projectPathsCheck(manifest);
+        if (projectPaths) checks.push(projectPaths);
       }
     } catch (error) {
       checks.push({
@@ -274,7 +279,7 @@ export async function diagnose(
  */
 function syncDriftChecks(
   vaultPath: string,
-  manifest: Manifest,
+  manifest: LoadedManifest,
   agents: Config["agents"],
   localVaultPaths: string[],
   environment: Record<string, string | undefined>,
@@ -322,6 +327,21 @@ function syncDriftChecks(
   });
   checks.push(pinIgnoreCheck(surfaces));
   return checks;
+}
+
+/**
+ * Reports how many of each project group's paths exist on this host. A few missing is normal,
+ * since not every repo is cloned on every machine, so only a manifest where none exist fails:
+ * that is almost always a path bug, and sync would otherwise report success while doing nothing.
+ */
+export function projectPathsCheck(manifest: LoadedManifest): DoctorCheck | undefined {
+  const summaries = summarizeProjectPaths(manifest);
+  if (summaries.length === 0) return undefined;
+  const detail = summaries.map((s) => `${s.group} ${s.present}/${s.configured}`).join(", ");
+  if (everyProjectPathMissing(summaries)) {
+    return { name: "project_paths", ok: false, detail: `${NO_PROJECT_PATHS_MESSAGE} (${detail})`, failure_kind: "configuration" };
+  }
+  return { name: "project_paths", ok: true, detail: `paths present on this host: ${detail}` };
 }
 
 /**

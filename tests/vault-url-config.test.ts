@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, afterEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 
-const fakeHome = `/tmp/fake-home-vault-url-${crypto.randomUUID()}`;
+const originalHome = process.env.HOME;
+const fakeHome = `/tmp/fake-home-${crypto.randomUUID()}`;
 
-mock.module("node:os", () => ({
-  homedir: () => fakeHome,
-  tmpdir: () => "/tmp",
-}));
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
 
 import { loadConfig } from "../src/config";
 
@@ -18,6 +18,11 @@ async function configFile(content: string): Promise<string> {
   await Bun.write(path, content);
   return path;
 }
+
+afterAll(() => {
+  process.env.HOME = originalHome;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
 
 afterEach(() => {
   for (const path of files.splice(0)) rmSync(path, { force: true });

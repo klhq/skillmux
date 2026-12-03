@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { loadManifest, resolveSyncSurfaces } from "../src/manifest";
 import { join } from "node:path";
 import {
   adoptTarget,
@@ -540,44 +541,36 @@ describe("syncProjectTargets", () => {
     rmSync(existingPath, { recursive: true, force: true });
   });
 
-  test("expands a leading ~ so one paths entry serves machines with different home directories", () => {
+  test("syncs a ~ path once loadManifest has resolved it against this machine's home", () => {
     const vaultPath = tmpDir("skillmux-sync-vault-");
     mkdirSync(join(vaultPath, "go-practice"));
-    // Other test files replace node:os homedir() with a fake home that may not
-    // exist yet, and that mock stays active for the whole run. Use whatever
-    // homedir() returns now, create it if needed, and remove only what this
-    // test created.
-    const home = homedir();
-    const createdHome = !existsSync(home);
-    mkdirSync(home, { recursive: true });
-    const repo = mkdtempSync(join(home, ".skillmux-tilde-test-"));
-    const tildePath = `~${repo.slice(home.length)}`;
+    const home = tmpDir("skillmux-sync-home-");
+    const repo = join(home, "code", "repo1");
+    mkdirSync(repo, { recursive: true });
+    const originalHome = process.env.HOME;
+    process.env.HOME = home;
     try {
-      const targetDir = join(home, ".claude", "skills");
+      const manifest = loadManifest(
+        `[core]\nskills = []\n\n[project.go]\npaths = ["~/code/repo1"]\nskills = ["go-practice"]\nagents = ["claude-code"]\n`,
+        { home },
+      );
+      const [surface] = resolveSyncSurfaces(manifest, ["claude-code"], { home });
 
       const results = syncProjectTargets({
         vaultPath,
-        targetDir,
-        targetName: "claude",
-        projectGroups: {
-          go: { paths: [tildePath], skills: ["go-practice"] },
-        },
+        targetDir: surface!.dir,
+        targetName: surface!.id,
+        projectGroups: surface!.projectGroups,
       });
 
-      expect(results).toEqual([
-        {
-          group: "go",
-          path: tildePath,
-          pinDir: join(repo, ".claude", "skills"),
-          added: ["go-practice"],
-          removed: [],
-          skipped: [],
-        },
+      expect(results.map(({ path, pinDir }) => ({ path, pinDir }))).toEqual([
+        { path: repo, pinDir: join(repo, ".claude", "skills") },
       ]);
       expect(readlinkSync(join(repo, ".claude", "skills", "go-practice"))).toBe(join(vaultPath, "go-practice"));
     } finally {
+      process.env.HOME = originalHome;
       rmSync(vaultPath, { recursive: true, force: true });
-      rmSync(createdHome ? home : repo, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

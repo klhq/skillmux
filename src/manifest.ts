@@ -1,8 +1,8 @@
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { expandHome, expandHomeFrom } from "./config";
+import packageJson from "../package.json" with { type: "json" };
+import { expandHomeFrom, homeDirectory } from "./config";
 import {
   planAgentSurfaces,
   SUPPORTED_AGENT_IDS,
@@ -32,6 +32,8 @@ const projectGroupSchema = z.object({
 }).strict();
 
 const manifestSchema = z.object({
+  /** Semver range of skillmux binaries allowed to read this manifest, such as ">=1.20.4". */
+  requires: z.string().min(1).optional(),
   core: z.object({
     skills: z.array(skillIdSchema),
     limit: z.number().int().positive().optional(),
@@ -41,6 +43,13 @@ const manifestSchema = z.object({
 
 export type ProjectGroup = z.infer<typeof projectGroupSchema>;
 export type Manifest = z.infer<typeof manifestSchema>;
+
+declare const pathsResolved: unique symbol;
+/**
+ * A manifest whose project paths are absolute for this machine. Only `loadManifest` makes
+ * one, so a function that takes this type cannot be handed raw `~/...` strings.
+ */
+export type LoadedManifest = Manifest & { readonly [pathsResolved]: true };
 
 export const LEGACY_TARGETS_ERROR =
   "skillmux.toml: [targets] is no longer supported. Each machine now lists its agents in " +
@@ -64,20 +73,17 @@ export interface SyncSurface {
  * directory. Matching goes by directory, not agent name, because the files land in
  * the same place whichever reader asked for them. Shared by sync and doctor's
  * drift check so the two can never disagree about what this machine owns.
+ *
+ * Takes a LoadedManifest, so project paths are already absolute for this machine.
  */
 export function resolveSyncSurfaces(
-  manifest: Manifest,
+  manifest: LoadedManifest,
   agents: readonly string[],
   options: { home?: string; codexHome?: string } = {},
 ): SyncSurface[] {
-  // Expand a leading ~ here, once, so every consumer of a surface (sync's
-  // approval gate, syncProjectTargets, doctor's drift check, agent rehome)
-  // sees the same absolute path. One "~/code/repo1" entry then serves every
-  // machine that keeps the checkout at that place under its home.
-  const home = options.home ?? homedir();
   const groups = Object.entries(manifest.project ?? {}).map(([name, group]) => ({
     name,
-    group: { ...group, paths: group.paths.map((path) => expandHomeFrom(path, home)) },
+    group,
     dirs: new Set(planAgentSurfaces(group.agents, options).surfaces.map((surface) => surface.path)),
   }));
   return planAgentSurfaces(agents, options).surfaces.map((surface) => ({
@@ -90,7 +96,58 @@ export function resolveSyncSurfaces(
   }));
 }
 
-export function parseManifest(toml: string): Manifest {
+/**
+ * Refuses a manifest written for a newer skillmux than `version`. A binary that does not
+ * understand a manifest feature would otherwise skip it without a word.
+ */
+export function assertVersionRequirement(requires: string | undefined, version: string): void {
+  if (requires === undefined) return;
+  let satisfied: boolean;
+  try {
+    satisfied = Bun.semver.satisfies(version, requires);
+  } catch {
+    throw new Error(`skillmux.toml: requires = ${JSON.stringify(requires)} is not a valid version range`);
+  }
+  if (!satisfied) {
+    throw new Error(
+      `skillmux.toml requires skillmux ${requires}, but this is ${version}. ` +
+        "Upgrade skillmux, or lower requires in the manifest.",
+    );
+  }
+}
+
+/**
+ * Parses a manifest as written, `~` and all. Use it where the manifest is edited and written
+ * back, because expanding `~` there would bake this machine's home into a file shared across
+ * machines. Anything that acts on project paths goes through `loadManifest` instead.
+ */
+export function parseManifest(toml: string, options: { version?: string } = {}): Manifest {
+  const manifest = parseManifestUnchecked(toml);
+  assertVersionRequirement(manifest.requires, options.version ?? packageJson.version);
+  return manifest;
+}
+
+/**
+ * Parses a manifest and expands a leading ~ in every project path, once, so every consumer
+ * (sync's approval gate, syncProjectTargets, doctor's drift check, agent rehome) sees the
+ * same absolute path. One "~/code/repo1" entry then serves every machine that keeps the
+ * checkout at that place under its home.
+ */
+export function loadManifest(toml: string, options: { home?: string; version?: string } = {}): LoadedManifest {
+  const manifest = parseManifest(toml, options);
+  const home = options.home ?? homeDirectory();
+  const project = manifest.project
+    ? Object.fromEntries(
+        Object.entries(manifest.project).map(([name, group]) => [
+          name,
+          { ...group, paths: group.paths.map((path) => expandHomeFrom(path, home)) },
+        ]),
+      )
+    : undefined;
+  return { ...manifest, ...(project ? { project } : {}) } as LoadedManifest;
+}
+
+function parseManifestUnchecked(toml: string): Manifest {
   const parsed = Bun.TOML.parse(toml) as Record<string, unknown>;
   if ("targets" in parsed) throw new Error(LEGACY_TARGETS_ERROR);
   try {
@@ -122,7 +179,8 @@ export function serializeManifest(manifest: Manifest): string {
   // An absent limit is left out rather than written as the default, so the file keeps saying
   // "unset" and a future change to CORE_SKILL_LIMIT still reaches manifests that never opted in.
   const coreLimit = manifest.core.limit === undefined ? "" : `\nlimit = ${manifest.core.limit}`;
-  const sections: string[] = [`[core]\nskills = ${tomlStringArray(manifest.core.skills)}${coreLimit}`];
+  const requires = manifest.requires === undefined ? "" : `requires = ${JSON.stringify(manifest.requires)}\n\n`;
+  const sections: string[] = [`${requires}[core]\nskills = ${tomlStringArray(manifest.core.skills)}${coreLimit}`];
 
   for (const [name, group] of Object.entries(manifest.project ?? {})) {
     sections.push(
@@ -288,6 +346,36 @@ export function updateProjectAgents(
   };
 }
 
+export interface ProjectPathSummary {
+  group: string;
+  configured: number;
+  /** Configured paths that exist on this host. */
+  present: number;
+}
+
+/** How many of each project group's paths exist on this host. */
+export function summarizeProjectPaths(manifest: LoadedManifest): ProjectPathSummary[] {
+  return Object.entries(manifest.project ?? {}).map(([group, { paths }]) => ({
+    group,
+    configured: paths.length,
+    present: paths.filter((path) => existsSync(path)).length,
+  }));
+}
+
+/**
+ * One missing path is normal, since not every repo is cloned on every machine. When paths
+ * are configured and none of them exist, a path bug (a wrong `~`, a typo) is far more likely
+ * than a machine with no checkouts, and sync would otherwise report success while doing nothing.
+ */
+export function everyProjectPathMissing(summaries: readonly ProjectPathSummary[]): boolean {
+  return summaries.some((s) => s.configured > 0) && summaries.every((s) => s.present === 0);
+}
+
+export const NO_PROJECT_PATHS_MESSAGE =
+  "none of the project paths in skillmux.toml exist on this host, so no project skills sync. " +
+  "Check the paths (a wrong ~ or a typo is the usual cause); " +
+  "ignore this on a machine that has none of these repos checked out.";
+
 export interface ManifestValidationResult {
   notes: string[];
 }
@@ -328,6 +416,7 @@ export function validateManifest(
   manifest: Manifest,
   vaultPath: string,
   localVaultPaths: string[] = [],
+  options: { home?: string } = {},
 ): ManifestValidationResult {
   const effectiveLimit = manifest.core.limit ?? CORE_SKILL_LIMIT;
   if (manifest.core.skills.length > effectiveLimit) {
@@ -348,7 +437,7 @@ export function validateManifest(
       }
     }
     for (const path of group.paths) {
-      if (!existsSync(expandHome(path))) {
+      if (!existsSync(expandHomeFrom(path, options.home ?? homeDirectory()))) {
         notes.push(`[project.${groupName}] paths entry not found locally, skipped: ${path}`);
       }
     }
