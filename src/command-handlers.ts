@@ -1,4 +1,5 @@
 import { unknownOptionError, usageError } from "./arg-errors";
+import { isGlobalFlag, isGlobalFlagWithValue } from "./global-flags";
 import { createContextAdapter, type ContextAdapter } from "./adapters";
 import { createClients } from "./clients";
 import { expandHome, loadConfig } from "./config";
@@ -140,15 +141,16 @@ export const HANDLERS: Record<CommandName, CommandHandler> = {
 
   update: ({ args, isJson }) => runUpdate(args, { isJson }),
 
-  eval: async ({ subCommand, subArgs, isJson, isDryRun, context, adapter }) => {
+  eval: async ({ subCommand, subArgs, args, isJson, isDryRun, context, adapter }) => {
     if (subCommand === "promote") {
       await runEvalPromote(subArgs, { isJson, dryRun: isDryRun, adapter, isLocalContext: context.type === "local" });
     } else if (subCommand === "") {
-      await runEval({ isJson, adapter });
+      // A leading flag is not a subcommand, so cli.ts leaves it out of subArgs; read all of args.
+      await runEval(args, { isJson, adapter });
     } else {
       throw usageError(
         `unknown eval subcommand "${subCommand}"`,
-        "usage: skillmux eval [promote --since <window> [--out <path>] [--dry-run] [--yes] [--json]]",
+        "usage: skillmux eval [--allow-degraded] [promote --since <window> [--out <path>] [--dry-run] [--yes] [--json]]",
       );
     }
   },
@@ -233,7 +235,19 @@ async function runIndex(): Promise<void> {
   }
 }
 
-async function runEval(options: { isJson: boolean; adapter: ContextAdapter }): Promise<void> {
+async function runEval(args: string[], options: { isJson: boolean; adapter: ContextAdapter }): Promise<void> {
+  let allowDegraded = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--allow-degraded") allowDegraded = true;
+    else if (isGlobalFlag(arg, "--json", "--allow-insecure", "--verbose", "--dry-run")) {
+      // handled globally
+    } else if (isGlobalFlagWithValue(arg)) {
+      i++;
+    } else if (arg?.startsWith("--")) {
+      throw unknownOptionError("eval", arg);
+    }
+  }
   const config = await loadConfig();
   configure({ config, clients: createClients(config) });
 
@@ -242,7 +256,15 @@ async function runEval(options: { isJson: boolean; adapter: ContextAdapter }): P
       `eval requires an embeddings client (local model or a configured remote endpoint): ${String(error)}`,
     );
   });
+  const degraded = report.degraded_cases ?? 0;
   emitSuccess({ isJson: options.isJson }, report, () => {
+    if (degraded > 0) {
+      const breakdown = Object.entries(report.degradation_reasons ?? {})
+        .map(([reason, count]) => `${reason}=${count}`)
+        .join(", ");
+      console.log(`WARNING: ${degraded} of ${report.queries} cases used degraded retrieval (${breakdown}).`);
+      console.log("The metrics below do not reflect the configured pipeline.");
+    }
     console.log(`holdout queries:   ${report.queries}`);
     console.log(`judged queries:    ${report.judged_queries}`);
     console.log(`unjudged queries:  ${report.unjudged_queries}`);
@@ -254,5 +276,8 @@ async function runEval(options: { isJson: boolean; adapter: ContextAdapter }): P
     console.log(`hybrid recall@10:  ${report.hybrid.recall_at_10.toFixed(3)}`);
     console.log(`hybrid MRR:        ${report.hybrid.mrr.toFixed(3)}`);
     console.log(`hybrid nDCG@10:    ${report.hybrid.ndcg_at_10.toFixed(3)}`);
-  });
+  });  if (degraded > 0 && !allowDegraded) {
+    if (!options.isJson) console.error("eval: degraded retrieval; pass --allow-degraded to accept these metrics");
+    process.exitCode = 1;
+  }
 }
