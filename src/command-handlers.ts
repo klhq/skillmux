@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
 import { unknownOptionError, usageError } from "./arg-errors";
 import { isGlobalFlag, isGlobalFlagWithValue } from "./global-flags";
-import { createContextAdapter, type ContextAdapter } from "./adapters";
+import { createContextAdapter, RemoteAdapter, type ContextAdapter } from "./adapters";
 import { createClients } from "./clients";
 import { expandHome, loadConfig } from "./config";
 import type { ResolvedContext } from "./context";
@@ -266,13 +265,15 @@ async function runEval(args: string[], options: { isJson: boolean; adapter: Cont
     }
   }
   // Read both files before the run, so a bad path fails in a second instead of after every case.
-  const cases = casesPath === undefined ? undefined : readJsonFile(casesPath, "--cases", parseEvalCases);
-  const baseline = baselinePath === undefined ? undefined : readJsonFile(baselinePath, "--baseline", parseBaselineReport);
+  const cases = casesPath === undefined ? undefined : await readJsonFile(casesPath, "--cases", parseEvalCases);
+  const baseline = baselinePath === undefined ? undefined : await readJsonFile(baselinePath, "--baseline", parseBaselineReport);
 
   const config = await loadConfig();
   configure({ config, clients: createClients(config) });
 
+  // Only a local run fails for want of an embeddings client; a remote failure carries its own reason.
   const report = await options.adapter.evalRun(cases).catch((error: unknown) => {
+    if (options.adapter instanceof RemoteAdapter) throw error;
     throw new Error(
       `eval requires an embeddings client (local model or a configured remote endpoint): ${String(error)}`,
     );
@@ -301,9 +302,9 @@ async function runEval(args: string[], options: { isJson: boolean; adapter: Cont
   }
 }
 
-function readJsonFile<T>(path: string, option: string, parse: (raw: unknown) => T): T {
+async function readJsonFile<T>(path: string, option: string, parse: (raw: unknown) => T): Promise<T> {
   try {
-    return parse(JSON.parse(readFileSync(path, "utf8")));
+    return parse(await Bun.file(path).json());
   } catch (error) {
     throw new Error(`${option} ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }

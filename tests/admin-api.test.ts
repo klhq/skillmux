@@ -419,6 +419,17 @@ describe("Admin HTTP Control Plane (/admin/v1/*) (AC7, AC8, AC9, AC10)", () => {
       const notJson = await post("{");
       expect(notJson.status).toBe(400);
       expect((await notJson.json()).error).toBe("INVALID_JSON");
+
+      // A bare case array or a misnamed field would otherwise run the bundled cases.
+      for (const body of [JSON.stringify([{ query: "q", relevant_skill_ids: ["x"] }]), JSON.stringify({ case: [] }), "3"]) {
+        const refused = await post(body);
+        expect(refused.status).toBe(400);
+        expect((await refused.json()).error).toBe("INVALID_EVAL_CASES");
+      }
+
+      const bundled = await post("{}");
+      expect(bundled.status).toBe(200);
+      expect((await bundled.json()).cases[0].query).not.toBe("posted case");
     });
 
     it("POST /admin/v1/eval/promote returns candidate cases without mutating (AC7, AC10)", async () => {

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+* **eval:** `skillmux eval --cases <path>` runs a case file other than the bundled one, locally or against a remote context. The report adds `by_split` with metrics for each split, and `--baseline <report.json>` lists the cases whose best relevant rank moved since an earlier `eval --json` run.
+
+### Changed
+
+* **eval:** the first line of the human output reads `queries:` instead of `holdout queries:`, because it counts every case. A case with an empty `split` is now rejected.
+
 ### Fixed
 
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.

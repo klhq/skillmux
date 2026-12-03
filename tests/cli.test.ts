@@ -3177,6 +3177,25 @@ describe("Remote Target Parity CLI (Bucket B) (AC3-9)", () => {
     expect(human.stdout).toMatch(/- -> 1 +added \[holdout\] a new remote test case/);
   });
 
+  test("eval --cases against a server that ignores the cases says to upgrade the server", async () => {
+    const metrics = { recall_at_5: 1, recall_at_10: 1, mrr: 1, ndcg_at_10: 1 };
+    const oldServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.json({ queries: 9, judged_queries: 9, unjudged_queries: 0, degraded_cases: 0, degradation_reasons: {}, lexical: metrics, hybrid: metrics }),
+    });
+    try {
+      const casesPath = join(localHome, "old-server-cases.json");
+      writeFileSync(casesPath, JSON.stringify([{ query: "q", relevant_skill_ids: ["x"] }]));
+      const result = await runCliEnv(["eval", "--server", `http://127.0.0.1:${oldServer.port}`, "--cases", casesPath], { HOME: localHome });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("upgrade the server");
+      expect(result.stderr).not.toContain("embeddings client");
+    } finally {
+      oldServer.stop(true);
+    }
+  });
+
   test("eval refuses a missing case file or a baseline without per-case ranks before running", async () => {
     const vars = { HOME: localHome, TEST_BUCKET_B_ADMIN_TOKEN: adminToken };
     const missing = await runCliEnv(["eval", "--context", "remote-test", "--cases", join(localHome, "absent.json")], vars);

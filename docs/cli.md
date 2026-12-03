@@ -623,7 +623,8 @@ A case file is a JSON array of `{ query, relevant_skill_ids, split }` objects.
 the cases to the server.
 
 The report scores all judged cases together, and `by_split` scores each split
-on its own. Cases without a split are grouped under `unsplit`. Keep the cases
+on its own. Cases without a split are grouped under `unsplit`, together with
+any case that names that split. Keep the cases
 you tune descriptions against in one split, such as `tune`, and the ones you
 check them with in another, such as `holdout`. A change that lifts `tune` but
 not `holdout` fits the tuned queries rather than the skill.

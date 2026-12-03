@@ -886,12 +886,20 @@ export async function startServer(opts?: {
             }
 
             if (req.method === "POST" && url.pathname === "/admin/v1/eval") {
-              // An empty body runs the bundled cases; {"cases": [...]} runs the caller's own.
+              // An empty body or {} runs the bundled cases; {"cases": [...]} runs the caller's own.
+              // Anything else is refused, so a misshapen body never gets a report on the wrong cases.
               let cases: EvalCase[] | undefined;
               try {
                 const text = await req.text();
-                const body = text.trim() ? JSON.parse(text) : {};
-                if (body?.cases !== undefined) cases = parseEvalCases(body.cases);
+                const body: unknown = text.trim() ? JSON.parse(text) : {};
+                if (typeof body !== "object" || body === null || Array.isArray(body)) {
+                  throw new Error('Request body must be an object: {} or {"cases": [...]}');
+                }
+                const keys = Object.keys(body);
+                if (keys.some((key) => key !== "cases")) {
+                  throw new Error(`Unknown field '${keys.find((key) => key !== "cases")}'; the body takes only 'cases'`);
+                }
+                if ("cases" in body) cases = parseEvalCases(body.cases);
               } catch (err: any) {
                 return new Response(
                   JSON.stringify({

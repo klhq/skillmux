@@ -148,8 +148,8 @@ function formatRank(rank: number | null): string {
 }
 
 /**
- * Human eval output: the overall metrics in the format eval has always printed, then each
- * split, with the baseline's numbers beside or under each when there is one, then the cases
+ * Human eval output: the overall metrics in the format eval has printed since before splits
+ * (the first line once read "holdout queries:"), then each split, with the baseline's numbers beside or under each when there is one, then the cases
  * whose best relevant rank moved.
  */
 export function renderEvalReport(report: EvalReport, baseline?: EvalReport, changes?: EvalChange[]): string[] {

@@ -47,8 +47,12 @@ export function parseEvalCases(raw: unknown): EvalCase[] {
     if (new Set(relevantSkillIds).size !== relevantSkillIds.length) {
       throw new Error(`Eval case at index ${i} has invalid 'relevant_skill_ids': duplicate IDs are not allowed`);
     }
-    if ("split" in item && (item as any).split !== undefined && typeof (item as any).split !== "string") {
-      throw new Error(`Eval case at index ${i} has invalid 'split': must be a string if present`);
+    if (
+      "split" in item &&
+      (item as any).split !== undefined &&
+      (typeof (item as any).split !== "string" || (item as any).split.trim().length === 0)
+    ) {
+      throw new Error(`Eval case at index ${i} has invalid 'split': must be a non-empty string if present`);
     }
     result.push({
       query: (item as any).query,
@@ -172,7 +176,10 @@ export interface EvalReport {
   degradation_reasons: Record<string, number>;
   lexical: EvalMetrics;
   hybrid: EvalMetrics;
-  /** Metrics per case split; cases without one are grouped under "unsplit". Absent from older servers. */
+  /**
+   * Metrics per case split; cases without one are grouped under "unsplit", together with any case
+   * that names that split. Absent from older servers.
+   */
   by_split?: Record<string, SplitReport>;
   cases?: EvalCaseResult[];
 }
@@ -199,7 +206,9 @@ export function computeSplitMetrics(
   const groups = new Map<string, number[]>();
   cases.forEach((c, i) => {
     const key = c.split ?? UNSPLIT;
-    groups.set(key, [...(groups.get(key) ?? []), i]);
+    const group = groups.get(key);
+    if (group) group.push(i);
+    else groups.set(key, [i]);
   });
   const result: Record<string, SplitReport> = {};
   for (const [split, indices] of groups) {
@@ -235,15 +244,41 @@ export interface EvalChange {
  * best_rank and by_split that this version records, so a report from an older version is refused
  * rather than compared as if every case had moved.
  */
+function isMetrics(value: unknown): value is EvalMetrics {
+  if (typeof value !== "object" || value === null) return false;
+  const metrics = value as Record<string, unknown>;
+  return (["recall_at_5", "recall_at_10", "mrr", "ndcg_at_10"] as const).every((key) => typeof metrics[key] === "number");
+}
+
 export function parseBaselineReport(raw: unknown): EvalReport {
   // `eval --json` wraps the report in the CLI's { ok, data } envelope; a bare report is accepted too.
   const unwrapped = typeof raw === "object" && raw !== null && "data" in raw && "ok" in raw ? (raw as { data: unknown }).data : raw;
   const report = unwrapped as Partial<EvalReport> | null;
-  if (typeof report !== "object" || report === null || !Array.isArray(report.cases) || !report.lexical || !report.hybrid) {
+  if (
+    typeof report !== "object" ||
+    report === null ||
+    !Array.isArray(report.cases) ||
+    !isMetrics(report.lexical) ||
+    !isMetrics(report.hybrid)
+  ) {
     throw new Error("baseline is not an eval report; write one with skillmux eval --json");
   }
-  if (!report.by_split || report.cases.some((c) => typeof c?.query !== "string" || c.best_rank === undefined)) {
+  if (
+    typeof report.by_split !== "object" ||
+    report.by_split === null ||
+    report.cases.some((c) => typeof c?.query !== "string" || c.best_rank === undefined)
+  ) {
     throw new Error("baseline predates per-case ranks; rerun the baseline with this version of skillmux eval --json");
+  }
+  for (const [split, entry] of Object.entries(report.by_split)) {
+    if (!isMetrics(entry?.lexical) || !isMetrics(entry?.hybrid)) {
+      throw new Error(`baseline split "${split}" is missing its metrics`);
+    }
+  }
+  for (const c of report.cases) {
+    if (c.best_rank !== null && !(Number.isInteger(c.best_rank) && c.best_rank! > 0)) {
+      throw new Error(`baseline case "${c.query}" has an invalid best_rank`);
+    }
   }
   return report as EvalReport;
 }
@@ -258,7 +293,9 @@ export function compareWithBaseline(current: EvalCaseResult[], baseline: EvalCas
   const pending = new Map<string, EvalCaseResult[]>();
   for (const c of baseline) {
     const key = normalizeQuery(c.query);
-    pending.set(key, [...(pending.get(key) ?? []), c]);
+    const group = pending.get(key);
+    if (group) group.push(c);
+    else pending.set(key, [c]);
   }
   const changes: EvalChange[] = [];
   const split = (c: EvalCaseResult) => (c.split !== undefined ? { split: c.split } : {});

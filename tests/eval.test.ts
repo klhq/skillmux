@@ -106,6 +106,10 @@ describe("ranking evaluation dataset parsing", () => {
     expect(() => loadEvalCases(path)).toThrow();
   });
 
+  test("rejects an empty split", () => {
+    expect(() => parseEvalCases([{ query: "q", split: " ", relevant_skill_ids: ["x"] }])).toThrow(/split/);
+  });
+
   test("rejects empty or duplicate relevant skill IDs", () => {
     expect(() => parseEvalCases([
       { query: "empty label", relevant_skill_ids: [""] },
@@ -499,6 +503,10 @@ describe("baseline comparison", () => {
     expect(() => parseBaselineReport(current)).not.toThrow();
     expect(parseBaselineReport({ ok: true, context: "local", data: current }).cases?.[0]?.query).toBe("q");
     expect(() => parseBaselineReport({ ok: true, data: old })).toThrow("predates per-case ranks");
+    // Shapes that would otherwise pass and then crash the output after a full run.
+    expect(() => parseBaselineReport({ ...current, lexical: {} })).toThrow("not an eval report");
+    expect(() => parseBaselineReport({ ...current, by_split: { tune: { lexical: metrics } } })).toThrow('split "tune"');
+    expect(() => parseBaselineReport({ ...current, cases: [{ query: "q", best_rank: "3" }] })).toThrow("invalid best_rank");
   });
 
   test("the human report shows both runs per split and the moved cases", () => {
