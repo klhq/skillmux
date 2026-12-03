@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.
 
+## [1.20.4](https://github.com/klhq/skillmux/compare/v1.20.3...v1.20.4) (2026-12-03)
+
+
+### Fixed
+
+* **sync:** expand ~ in project paths where surfaces are resolved ([#271](https://github.com/klhq/skillmux/issues/271)) ([76a306f](https://github.com/klhq/skillmux/commit/76a306f5ed4825a1a6b28b652a04f2210dcb4aa3))
+
 ## [1.20.3](https://github.com/klhq/skillmux/compare/v1.20.2...v1.20.3) (2026-12-03)
 
 
