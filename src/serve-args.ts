@@ -15,7 +15,8 @@ export interface ServeOverrides {
 export interface ServeArgs {
   transport: ServeTransport;
   port?: number;
-  statsPort?: number;
+  /** Port of the management listener a stdio server opens beside its transport. */
+  managementPort?: number;
   overrides: ServeOverrides;
 }
 
@@ -47,8 +48,9 @@ export function parseServeArgs(args: string[]): ServeArgs {
       parsed.transport = value;
     } else if (option === "--port") {
       parsed.port = portValue(option, value);
-    } else if (option === "--stats-port") {
-      parsed.statsPort = portValue(option, value);
+    } else if (option === "--management-port" || option === "--stats-port") {
+      // --stats-port is the old name, from when the listener served only /health and /stats.
+      parsed.managementPort = portValue(option, value);
     } else if (option === "--vault") {
       parsed.overrides.vault = absolutePath(requiredValue(option, value));
     } else if (option === "--state-dir") {

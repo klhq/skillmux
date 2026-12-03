@@ -69,14 +69,18 @@ export const HANDLERS: Record<CommandName, CommandHandler> = {
 
   serve: async ({ args }) => {
     const { startServer } = await import("./server");
-    const { transport, port, statsPort, overrides } = parseServeArgs(args);
+    const { transport, port, managementPort, overrides } = parseServeArgs(args);
+    // stderr, because stdout carries the MCP protocol under the stdio transport.
+    if (args.includes("--stats-port")) {
+      console.error("skillmux: --stats-port is deprecated, use --management-port. It now serves every management route.");
+    }
     if (Object.keys(overrides).length > 0) {
       applyServeOverrides(overrides);
       verifyServeOverrides(overrides, await loadConfig());
     }
     let handle: Awaited<ReturnType<typeof startServer>>;
     try {
-      handle = await startServer({ transport, port, statsPort });
+      handle = await startServer({ transport, port, managementPort });
     } catch (error) {
       // A refusal such as an unsafe bind happens after the config watcher and
       // other background work are already running, which keeps the process

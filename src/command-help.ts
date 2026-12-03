@@ -37,11 +37,13 @@ usage:
   serve: `serve: start the MCP server
 
 usage:
-  skillmux serve [--transport stdio|http] [--port <port>] [--stats-port <port>]
+  skillmux serve [--transport stdio|http] [--port <port>] [--management-port <port>]
                  [--vault <path>] [--state-dir <path>] [--host <address>]
 
---transport defaults to stdio. --stats-port exposes GET /health and GET /stats
-alongside a stdio transport without opening the full HTTP surface.
+--transport defaults to stdio. --management-port opens an HTTP listener beside a
+stdio transport. It serves what the http transport serves except the MCP
+endpoint: health, readiness, metrics, stats and, when server.admin.enabled is
+set, the admin API. --stats-port is the deprecated name for the same flag.
 
 --vault, --state-dir and --host set the vault path, the state directory and the
 HTTP bind address without a config file, for a shared server started under

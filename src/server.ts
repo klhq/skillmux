@@ -84,7 +84,7 @@ const DEFAULT_MAX_CONCURRENT_REQUESTS = 100;
 
 export interface ServerHandle {
   port?: number;
-  statsPort?: number;
+  managementPort?: number;
   reloadStatus(): ReloadStatus;
   stop(): Promise<void>;
 }
@@ -145,100 +145,6 @@ export function safeTokenEquals(a: string, b: string): boolean {
   const hashA = createHash("sha256").update(a).digest();
   const hashB = createHash("sha256").update(b).digest();
   return timingSafeEqual(hashA, hashB);
-}
-
-/**
- * A second, narrow HTTP listener exposing only GET /health and GET /stats —
- * nothing from the MCP tool surface or /admin/v1/*. Lets a stdio deployment
- * (no HTTP transport at all) still answer `skillmux report --server ...`
- * remotely, without switching its primary transport. Reuses the exact same
- * bind-posture guard, auth-token check, and rate limiter as the http
- * transport's /stats route (server.ts's main Bun.serve handler) rather than
- * inventing a separate security model for this listener.
- */
-async function serveStatsOnly(opts: {
-  config: Config;
-  port: number;
-}): Promise<{ port: number | undefined; stop(): void }> {
-  const serverConfig = opts.config.server || {
-    auth_enabled: false,
-    auth_token_env: "SKILLMUX_AUTH_TOKEN",
-    allowed_origins: [],
-  };
-  const hostname = serverConfig.hostname ?? "127.0.0.1";
-  assertSafeBindPosture(hostname, serverConfig.auth_enabled ?? false);
-
-  const { RateLimiter } = await import("./rate-limiter");
-  const rateLimiter = new RateLimiter(
-    serverConfig.rate_limit || { enabled: false, requests_per_minute: 60 },
-  );
-
-  const bunServer = Bun.serve({
-    port: opts.port,
-    hostname,
-    async fetch(req, server) {
-      const rateLimitResult = rateLimiter.check({
-        nowMs: Date.now(),
-        auth_enabled: serverConfig.auth_enabled,
-        req,
-        server,
-      });
-      if (!rateLimitResult.allowed) {
-        return new Response("Too Many Requests", {
-          status: 429,
-          headers: rateLimitResult.headers,
-        });
-      }
-
-      const url = new URL(req.url);
-      // GET /health stays open (unauthenticated) even when auth_enabled — it
-      // carries no data, matching the http transport's /health, which returns
-      // before its own Token Auth Check for the same reason.
-      if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/health/live")) {
-        return new Response(JSON.stringify({ status: "ok" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json", ...rateLimitResult.headers },
-        });
-      }
-
-      if (serverConfig.auth_enabled) {
-        const expectedToken = resolveAuthToken(serverConfig.auth_token_env);
-        if (!expectedToken) {
-          return new Response(
-            "Server authentication configured but token environment variable is empty",
-            { status: 500 },
-          );
-        }
-        const authHeader = req.headers.get("authorization") || "";
-        const token = authHeader.startsWith("Bearer ")
-          ? authHeader.slice(7)
-          : authHeader;
-        if (!token || !safeTokenEquals(token, expectedToken)) {
-          return new Response("Unauthorized", { status: 401 });
-        }
-      }
-
-      if (req.method === "GET" && url.pathname === "/stats") {
-        const since = url.searchParams.get("since") ?? "";
-        if (!SINCE_PATTERN.test(since)) {
-          return new Response(
-            JSON.stringify({
-              error: "since must be a relative window (e.g. 30d) or an absolute ISO-8601 date",
-            }),
-            { status: 400, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        const { config, auditDb } = await getRuntime();
-        return new Response(JSON.stringify(await getStatsWithSavings(config, auditDb, since)), {
-          status: 200,
-          headers: { "Content-Type": "application/json", ...rateLimitResult.headers },
-        });
-      }
-      return new Response("Not Found", { status: 404 });
-    },
-  });
-
-  return { port: bunServer.port, stop: () => bunServer.stop(true) };
 }
 
 // The tool set is fixed for the life of the process, so clients may cache it.
@@ -362,7 +268,7 @@ async function mcpMetricMethod(req: Request): Promise<string> {
 export async function startServer(opts?: {
   transport?: "stdio" | "http";
   port?: number;
-  statsPort?: number;
+  managementPort?: number;
   config?: Config;
   clients?: Partial<Clients>;
   configPath?: string;
@@ -431,41 +337,36 @@ export async function startServer(opts?: {
   auditPruneInterval.unref();
 
   const transportType = opts?.transport ?? "stdio";
-  if (opts?.statsPort !== undefined && transportType === "http") {
+  const managementPort = opts?.managementPort;
+  if (managementPort !== undefined && transportType === "http") {
     throw new Error(
-      "skillmux: --stats-port is not supported with --transport http; the http transport already serves /stats on --port",
+      "skillmux: --management-port is not supported with --transport http; the http transport already serves the management routes on --port",
     );
   }
-  const statsHandle =
-    opts?.statsPort !== undefined
-      ? await serveStatsOnly({ config, port: opts.statsPort })
-      : undefined;
 
-  if (transportType === "http") {
-    const maxBodyBytes = config.server?.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES;
-    // The handler applies its own body cap (4 MiB by default); keep it equal
-    // to Bun.serve's below.
-    const mcpHandler = createMcpHandler(() => createMcpServer(), {
-      maxRequestBodySize: maxBodyBytes,
-      onerror: (err) => console.error(...redactedErrorLog("skillmux mcp error:", err, redact)),
-    });
+  const maxBodyBytes = config.server?.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES;
+  // Vault push uploads a whole vault, so Bun's own body ceiling has to admit
+  // it. MCP requests keep the smaller maxBodyBytes: the MCP handler applies
+  // its own cap, and the push route checks its own limit.
+  const vaultPushSettings = config.server?.admin?.enabled ? config.server.admin.vault_push : undefined;
+  const { RateLimiter } = await import("./rate-limiter");
+  const { ConcurrencyLimiter, releaseOnStreamClose } = await import("./concurrency-limiter");
 
-    const { RateLimiter } = await import("./rate-limiter");
+  /**
+   * Starts an HTTP listener. Both the http transport and a stdio server's management port
+   * come through here, so the two serve the same health, metrics, stats and admin routes
+   * under the same bind, auth, rate and concurrency rules. Without an `mcpHandler` the
+   * listener has no MCP endpoint and answers 404 where the http transport would serve one.
+   */
+  const listen = (port: number, mcpHandler?: ReturnType<typeof createMcpHandler>) => {
     const rateLimiter = new RateLimiter(
       config.server?.rate_limit || { enabled: false, requests_per_minute: 60 },
     );
-    const { ConcurrencyLimiter, releaseOnStreamClose } = await import("./concurrency-limiter");
     const concurrencyLimiter = new ConcurrencyLimiter(
       config.server?.max_concurrent_requests ?? DEFAULT_MAX_CONCURRENT_REQUESTS,
     );
-
-    const port = opts?.port ?? Number(process.env.PORT || 3000);
     const hostname = config.server?.hostname ?? "127.0.0.1";
     assertSafeBindPosture(hostname, config.server?.auth_enabled ?? false);
-    // Vault push uploads a whole vault, so Bun's own body ceiling has to admit
-    // it. MCP requests keep the smaller maxBodyBytes: the MCP handler above
-    // applies its own cap, and the push route checks its own limit.
-    const vaultPushSettings = config.server?.admin?.enabled ? config.server.admin.vault_push : undefined;
     const bunServer = Bun.serve({
       port,
       hostname,
@@ -556,7 +457,7 @@ export async function startServer(opts?: {
             metricsRegistry.recordRateLimitExceeded();
 
             // Count the request in requests_total under the method if possible
-            metricsRegistry.recordRequest(await mcpMetricMethod(req));
+            if (mcpHandler) metricsRegistry.recordRequest(await mcpMetricMethod(req));
 
             const headers = new Headers(rateLimitResult.headers);
             if (allowOriginHeader) {
@@ -974,6 +875,7 @@ export async function startServer(opts?: {
             return new Response("Not Found", { status: 404, headers });
           }
 
+          if (!mcpHandler) return new Response("Not Found", { status: 404 });
           metricsRegistry.recordRequest(await mcpMetricMethod(req));
 
           const res = await mcpHandler.fetch(req);
@@ -992,12 +894,25 @@ export async function startServer(opts?: {
         }
       },
     });
+    return { hostname, port: bunServer.port, stop: () => bunServer.stop(true) };
+  };
+
+  const managementHandle = managementPort !== undefined ? listen(managementPort) : undefined;
+
+  if (transportType === "http") {
+    // The handler applies its own body cap (4 MiB by default); keep it equal
+    // to Bun.serve's above.
+    const mcpHandler = createMcpHandler(() => createMcpServer(), {
+      maxRequestBodySize: maxBodyBytes,
+      onerror: (err) => console.error(...redactedErrorLog("skillmux mcp error:", err, redact)),
+    });
+    const bunServer = listen(opts?.port ?? Number(process.env.PORT || 3000), mcpHandler);
     let stopped = false;
     await initPromise;
-    console.log(`skillmux serving over HTTP on ${hostname}:${bunServer.port}`);
+    console.log(`skillmux serving over HTTP on ${bunServer.hostname}:${bunServer.port}`);
     return {
       port: bunServer.port,
-      statsPort: statsHandle?.port,
+      managementPort: managementHandle?.port,
       reloadStatus: () =>
         configWatcher?.reloadStatus() ?? { ...inactiveReloadStatus },
       async stop() {
@@ -1006,8 +921,8 @@ export async function startServer(opts?: {
         clearInterval(auditPruneInterval);
         readinessState.set({ ...readinessState.get(), status: "stopping" });
         metricsRegistry.setReadiness(readinessState.get());
-        bunServer.stop(true);
-        statsHandle?.stop();
+        bunServer.stop();
+        managementHandle?.stop();
         configWatcher?.stop();
         vaultPuller?.stop();
         stopWatcher();
@@ -1022,7 +937,7 @@ export async function startServer(opts?: {
     });
     let stopped = false;
     return {
-      statsPort: statsHandle?.port,
+      managementPort: managementHandle?.port,
       reloadStatus: () =>
         configWatcher?.reloadStatus() ?? { ...inactiveReloadStatus },
       async stop() {
@@ -1031,7 +946,7 @@ export async function startServer(opts?: {
         clearInterval(auditPruneInterval);
         readinessState.set({ ...readinessState.get(), status: "stopping" });
         metricsRegistry.setReadiness(readinessState.get());
-        statsHandle?.stop();
+        managementHandle?.stop();
         configWatcher?.stop();
         vaultPuller?.stop();
         stopWatcher();

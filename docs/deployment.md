@@ -189,12 +189,45 @@ docker run --no-healthcheck -i --rm \
 The container must keep standard input open, so use `-i`. Disable the baked
 HTTP health check for stdio because no HTTP listener is started.
 
+### Managing a stdio deployment
+
+A stdio server held open by a long-lived host, such as an MCP gateway that runs
+skillmux as a subprocess, is as much a deployment as an HTTP server. Give it a
+management port and the CLI can reach it the same way:
+
+```sh
+skillmux serve --transport stdio --management-port 4317
+```
+
+The port serves everything the HTTP transport serves except the MCP endpoint:
+`/health`, `/health/ready`, `/metrics`, `/stats` and, when
+`server.admin.enabled` is set, `/admin/v1/*`. It follows the same `[server]`
+settings as the HTTP transport: the bind address, `auth_enabled`, the rate
+limit and the admin token. It binds `127.0.0.1` unless `server.hostname` says
+otherwise, and an address other machines can reach requires
+`server.auth_enabled = true`. Publish the port from the container, then point a
+context at it:
+
+```sh
+skillmux context add gateway --server http://gateway.internal:4317 --token-env SKILLMUX_ADMIN_TOKEN
+skillmux --context gateway report --since 7d
+skillmux --context gateway doctor
+```
+
+The port lives as long as the stdio process. A host that starts skillmux for
+one session and stops it afterwards has nothing to reach between sessions. Two
+processes on one machine cannot share a port number.
+
+`--stats-port` is the earlier name for this flag, from when the port served
+only `/health` and `/stats`. It still works and prints a deprecation note.
+
 ### Reading audit data from a stdio deployment
 
 A stdio server writes its audit rows to `audit.sqlite3` in its own `state_dir`.
-No HTTP endpoint serves them, so `skillmux report` on the host reads the host's
-own, usually empty, database. This also applies when an MCP gateway runs
-skillmux as a stdio subprocess inside the gateway's container.
+Without a management port no HTTP endpoint serves them, so `skillmux report` on
+the host reads the host's own, usually empty, database. This also applies when
+an MCP gateway runs skillmux as a stdio subprocess inside the gateway's
+container.
 
 Export the rows where the database lives, then read the file on the host. With
 the image above, run a one-shot container against the same volume:
@@ -222,7 +255,8 @@ user queries, so keep it private and out of version control.
 | --- | --- | --- | --- |
 | CLI and server share a machine and `state_dir` | Works with no flags | Works with no flags | Works with no flags |
 | HTTP server with the admin API | `--context` or `--server` | `--context` or `--server` | `--context` or `--server` |
-| stdio in a container or behind a gateway | `--from` an export | Run inside the container | `--from` an export |
+| stdio with `--management-port` | `--context` or `--server` | `--context` or `--server`, with the admin API | `--context` or `--server`, with the admin API |
+| stdio with no management port | `--from` an export | Run inside the container | `--from` an export |
 | Copy of `audit.sqlite3` (server stopped) | `--db <path>` | Not supported | Not supported |
 
 The server prunes its own audit rows at startup and once a day, so a stdio
@@ -355,8 +389,8 @@ its resolve needs the client to pass `request_id` to `fetch_skill`, so ranked
 counts are a lower bound and the uncorrelated counter shows how much is
 missing. A fetch also does not prove the choice was right, and models tend to
 pick the first candidate, so acceptance overstates quality. Counters reset when
-the server restarts. `/metrics` exists only on the HTTP transport. stdio users
-get the same numbers from `skillmux report` when the CLI shares the server's
+the server restarts. `/metrics` is served by the HTTP transport and by a stdio
+server's management port. stdio users without that port get the same numbers from `skillmux report` when the CLI shares the server's
 `state_dir`, or from `skillmux report --from` with a file from `skillmux audit
 export` when it does not. See
 [Reading audit data from a stdio deployment](#reading-audit-data-from-a-stdio-deployment).

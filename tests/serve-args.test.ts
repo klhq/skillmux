@@ -4,12 +4,16 @@ import { applyServeOverrides, parseServeArgs, verifyServeOverrides } from "../sr
 describe("parseServeArgs", () => {
   test("keeps the existing flags and defaults to stdio", () => {
     expect(parseServeArgs([])).toEqual({ transport: "stdio", overrides: {} });
-    expect(parseServeArgs(["--transport", "http", "--port", "0", "--stats-port", "9"])).toEqual({
+    expect(parseServeArgs(["--transport", "http", "--port", "0", "--management-port", "9"])).toEqual({
       transport: "http",
       port: 0,
-      statsPort: 9,
+      managementPort: 9,
       overrides: {},
     });
+  });
+
+  test("still accepts --stats-port as the old name for --management-port", () => {
+    expect(parseServeArgs(["--stats-port", "9"]).managementPort).toBe(9);
   });
 
   test("reads --vault, --state-dir and --host", () => {
