@@ -332,6 +332,7 @@ function syncDriftChecks(
  */
 export function pinIgnoreCheck(surfaces: ReturnType<typeof resolveSyncSurfaces>): DoctorCheck {
   const unignored = new Set<string>();
+  const seen = new Set<string>();
   for (const surface of surfaces) {
     for (const group of Object.values(surface.projectGroups)) {
       for (const path of group.paths) {
@@ -341,6 +342,8 @@ export function pinIgnoreCheck(surfaces: ReturnType<typeof resolveSyncSurfaces>)
         } catch {
           continue;
         }
+        if (seen.has(pinDir)) continue;
+        seen.add(pinDir);
         if (existsSync(pinDir) && inspectPinIgnore(path, relative(path, pinDir)) === "unignored") {
           unignored.add(pinDir);
         }

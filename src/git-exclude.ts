@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
 export type PinIgnoreStatus =
   /** Git already ignores the directory, through a global ignore, .gitignore or an earlier exclude entry. */
@@ -11,7 +11,9 @@ export type PinIgnoreStatus =
   /** The directory holds tracked files, so the repo commits its own skills there. */
   | "tracked"
   /** The path is not inside a git work tree. */
-  | "not_git";
+  | "not_git"
+  /** Git or the filesystem failed, so the directory was neither inspected nor changed. Best effort: sync carries on. */
+  | "error";
 
 function git(cwd: string, args: string[]): { code: number; out: string } {
   const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
@@ -38,9 +40,14 @@ export function inspectPinIgnore(
   if (prefix === undefined) return "not_git";
   // The trailing slash makes check-ignore treat the path as a directory even before it exists,
   // so directory-only patterns such as "**/.claude/skills/" match.
-  if (git(repoPath, ["check-ignore", "-q", `${relDir}/`]).code === 0) return "ignored";
-  if (git(repoPath, ["ls-files", "--", relDir]).out.trim() !== "") return "tracked";
-  return "unignored";
+  // Exit 1 means "not ignored". Anything else, such as 128 for a path beyond a symlink, is a
+  // failure, and a failure must not be read as an invitation to write an exclude entry.
+  const check = git(repoPath, ["check-ignore", "-q", `${relDir}/`]);
+  if (check.code === 0) return "ignored";
+  if (check.code !== 1) return "error";
+  const tracked = git(repoPath, ["ls-files", "--", `:(literal)${relDir}`]);
+  if (tracked.code !== 0) return "error";
+  return tracked.out.trim() !== "" ? "tracked" : "unignored";
 }
 
 /**
@@ -57,12 +64,24 @@ export function ensurePinIgnored(
   if (status !== "unignored") return status;
   if (options.dryRun) return "would_exclude";
 
-  const prefix = workTreePrefix(repoPath) ?? "";
-  const excludeFile = git(repoPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]).out.trim();
-  const entry = `/${prefix}${relDir}/`;
-  mkdirSync(dirname(excludeFile), { recursive: true });
-  const existing = existsSync(excludeFile) ? readFileSync(excludeFile, "utf-8") : "";
-  const lead = existing === "" || existing.endsWith("\n") ? "" : "\n";
-  appendFileSync(excludeFile, `${lead}${entry}\n`);
-  return "excluded";
+  try {
+    const prefix = workTreePrefix(repoPath) ?? "";
+    const gitPath = git(repoPath, ["rev-parse", "--git-path", "info/exclude"]);
+    if (gitPath.code !== 0 || gitPath.out.trim() === "") return "error";
+    // Relative to the repo on every git version, so resolve it rather than ask for an absolute path.
+    const excludeFile = resolve(repoPath, gitPath.out.trim());
+    const entry = `/${escapeGitignore(`${prefix}${relDir}`)}/`;
+    mkdirSync(dirname(excludeFile), { recursive: true });
+    const existing = existsSync(excludeFile) ? readFileSync(excludeFile, "utf-8") : "";
+    const lead = existing === "" || existing.endsWith("\n") ? "" : "\n";
+    appendFileSync(excludeFile, `${lead}${entry}\n`);
+    return "excluded";
+  } catch {
+    return "error";
+  }
+}
+
+/** Escapes characters a gitignore pattern would read as syntax, so the entry matches the literal path. */
+function escapeGitignore(path: string): string {
+  return path.replace(/[\\[\]*?]/g, "\\$&").replace(/^[!#]/, "\\$&").replace(/ +$/, (spaces) => spaces.replace(/ /g, "\\ "));
 }
