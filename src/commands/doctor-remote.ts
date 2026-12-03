@@ -41,9 +41,16 @@ function serverMessage(data: unknown): string {
   return String(data).slice(0, 200);
 }
 
+/** The server answers this 403 in plain text. A JSON body is accepted too. */
+function isAdminDisabled(probe: RouteProbe): boolean {
+  if (probe.status !== 403) return false;
+  const message = isObject(probe.data) ? probe.data.message : probe.data;
+  return typeof message === "string" && message.trim() === "Admin endpoints disabled";
+}
+
 function classify(tier: TierName, route: string, probe: RouteProbe, okDetail: string): TierResult {
   const base = { tier, route, http_status: probe.status };
-  if (probe.status === 403 && isObject(probe.data) && probe.data.message === "Admin endpoints disabled") {
+  if (isAdminDisabled(probe)) {
     return { ...base, state: "disabled", detail: probe.refusal ?? "the server has the admin API turned off." };
   }
   if (probe.refusal) return { ...base, state: "refused", detail: `${route} answered ${probe.status}: ${probe.refusal}` };
@@ -60,6 +67,28 @@ function classifyReadiness(probe: RouteProbe): TierResult {
     return { tier: "open", route: "/health/ready", state: "ok", http_status: 503, detail: "/health/ready answered; the server is not ready." };
   }
   return classify("open", "/health/ready", probe, "/health/ready answered.");
+}
+
+/**
+ * A port opened with the deprecated --stats-port serves /health and /stats only. When
+ * /health/ready is missing, /health still shows the server is up, though without a version.
+ */
+async function probeOpenTier(adapter: RemoteAdapter): Promise<{ result: TierResult; probe: RouteProbe }> {
+  const ready = await adapter.probe("/health/ready");
+  const result = classifyReadiness(ready);
+  if (result.state !== "not_served") return { result, probe: ready };
+  const live = await adapter.probe("/health");
+  if (live.status !== 200) return { result, probe: ready };
+  return {
+    result: {
+      tier: "open",
+      route: "/health",
+      state: "ok",
+      http_status: 200,
+      detail: "/health answered, but this port does not serve /health/ready; it is a --stats-port surface or an older server, and reports no version.",
+    },
+    probe: ready,
+  };
 }
 
 interface LocalUse {
@@ -82,15 +111,14 @@ export async function runRemoteDoctor(options: {
 }): Promise<void> {
   const { adapter, context } = options;
   // One tier at a time, so each answers for itself and a refusal does not hide the rest.
-  const readyProbe = await adapter.probe("/health/ready");
+  const { result: open, probe: readyProbe } = await probeOpenTier(adapter);
   const statusProbe = await adapter.probe("/status");
   const configProbe = await adapter.probe("/admin/v1/config");
 
-  const open = classifyReadiness(readyProbe);
   const serverTier = classify("server_token", "/status", statusProbe, "/status answered.");
   const admin = classify("admin", "/admin/v1/config", configProbe, "/admin/v1/config answered.");
 
-  const health = open.state === "ok" ? (readyProbe.data as Record<string, any>) : null;
+  const health = open.state === "ok" && open.route === "/health/ready" ? (readyProbe.data as Record<string, any>) : null;
   const server = serverTier.state === "ok" ? (statusProbe.data as ServerStatus) : null;
   const adminConfig = admin.state === "ok"
     ? (configProbe.data as { effective: Config; runtime: ConfigStatusResponse })
@@ -128,10 +156,19 @@ export async function runRemoteDoctor(options: {
 
   const readiness = server?.readiness ?? (health ? { status: health.status, retrieval: health.retrieval ?? null } : null) ?? adminStatus?.readiness ?? null;
   const tiers = [open, serverTier, admin];
+  // The open tier and the server-token tier are what any client of this server needs. The admin
+  // tier is optional: an agent's context holds the server token and is refused there. A server
+  // older than the token tiers refuses the admin token on /status, so a working admin tier
+  // covers for that refusal.
+  const failedTiers: TierName[] = [];
+  if (open.state !== "ok") failedTiers.push("open");
+  if ((serverTier.state === "refused" || serverTier.state === "error") && admin.state !== "ok") failedTiers.push("server_token");
   const report = {
     target: context.name || context.server,
     server: context.server,
     tiers,
+    /** Tiers whose failure makes doctor exit with status 1. Empty when it exits 0. */
+    failed_tiers: failedTiers,
     version: typeof version === "string" ? version : null,
     version_drift: versionDrift,
     settings_drift: settingsDrift,
@@ -196,7 +233,5 @@ export async function runRemoteDoctor(options: {
     }
   });
 
-  // The open tier and the server-token tier are what any client of this server needs. The
-  // admin tier is optional: an agent's context holds the server token and is refused there.
-  if (open.state !== "ok" || serverTier.state === "refused" || serverTier.state === "error") process.exitCode = 1;
+  if (failedTiers.length > 0) process.exitCode = 1;
 }

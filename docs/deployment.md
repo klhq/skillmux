@@ -341,9 +341,9 @@ deployment rarely needs `audit prune` at all.
 
 ## HTTP surfaces
 
-The shared server exposes three route tiers:
+The shared server groups its routes into three tiers, each with its own token:
 
-| Surface | User | Token | Purpose |
+| Tier routes | User | Token | Purpose |
 | --- | --- | --- | --- |
 | `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
 | `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
@@ -536,9 +536,12 @@ checks the three route tiers one at a time and prints a line for each:
 
 A refused tier names the token it wants and the context variable that was empty
 or not accepted, and the other tiers still run. `doctor` exits with status 1
-when the open tier fails or the context cannot read `/status`. A refusal from
-the admin API is reported but is not a failure, since a context that holds the
-server token is meant to be refused there.
+when the open tier fails, or when the context can read neither `/status` nor
+the admin API, and `--json` lists those tiers in `failed_tiers`. A refusal from
+the admin API alone is reported but is not a failure, since a context that holds
+the server token is meant to be refused there. A port opened with the deprecated
+`--stats-port` has no `/health/ready`, so `doctor` checks `/health` there and
+reports no version.
 
 `doctor` prints the server version beside the client's and warns when they
 differ by a minor version or more. `/health/ready` is enough for the version,

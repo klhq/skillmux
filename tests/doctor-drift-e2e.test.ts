@@ -17,6 +17,10 @@ let runningTopK: number | null = null;
 let statusRoute: "ok" | "missing" = "ok";
 let adminRoute: "ok" | "disabled" = "ok";
 let ready = true;
+/** Models a server older than the token tiers, where the admin token does not pass /status. */
+let preTiers = false;
+/** Models a --stats-port surface: /health and /stats only. */
+let statsOnly = false;
 /** When set, /status wants this bearer token or the admin one. */
 let requiredToken: string | null = null;
 /** When set, /admin/v1/* wants this bearer token instead of requiredToken. */
@@ -48,6 +52,8 @@ function resetServer() {
   requiredToken = null;
   adminToken = null;
   ready = true;
+  preTiers = false;
+  statsOnly = false;
 }
 
 beforeAll(() => {
@@ -55,15 +61,19 @@ beforeAll(() => {
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
+      if (statsOnly && !["/health", "/stats"].includes(path)) return new Response("Not Found", { status: 404 });
+      if (path === "/health") return Response.json({ status: "ok" });
       if (path === "/health/ready") {
         const body = { ...readiness, ...(ready ? {} : { status: "not_ready", retrieval: null }) };
         return Response.json({ ...body, version: serverVersion, runtime: "docker", image_variant: "full" }, { status: ready ? 200 : 503 });
       }
       const bearer = req.headers.get("authorization");
-      const admitted = (token: string | null) => token !== null && bearer === `Bearer ${token}`;
+      const admitted = (token: string | null): boolean => token !== null && bearer === `Bearer ${token}`;
       const isAdmin = admitted(adminToken ?? requiredToken);
       if (path === "/status" && statusRoute === "ok") {
-        if (requiredToken !== null && !admitted(requiredToken) && !isAdmin) return Response.json({ error: "Unauthorized: this route needs the server token (server.auth_token_env)" }, { status: 401 });
+        // A server older than the token tiers checks /status against the server token only.
+        const passes = admitted(requiredToken) || (!preTiers && isAdmin);
+        if (requiredToken !== null && !passes) return new Response("Unauthorized: this route needs the server token (server.auth_token_env)", { status: 401 });
         const settings = { "inference.mode": "remote", "output.top_k": runningTopK ?? serverTopK, "output.max_top_k": 50 };
         return Response.json({
           version: serverVersion,
@@ -74,8 +84,9 @@ beforeAll(() => {
         });
       }
       if (path.startsWith("/admin/v1/")) {
-        if (adminRoute === "disabled") return Response.json({ error: "Forbidden", message: "Admin endpoints disabled" }, { status: 403 });
-        if ((adminToken ?? requiredToken) !== null && !isAdmin) return Response.json({ error: "Unauthorized: this route needs the admin token (server.admin.token_env)" }, { status: 401 });
+        // The real server answers both refusals in plain text.
+        if (adminRoute === "disabled") return new Response("Admin endpoints disabled", { status: 403 });
+        if ((adminToken ?? requiredToken) !== null && !isAdmin) return new Response("Unauthorized: this route needs the admin token (server.admin.token_env)", { status: 401 });
       }
       if (path === "/admin/v1/capabilities") {
         return Response.json({ persistence: "durable", config_read: true, config_write: false });
@@ -285,6 +296,36 @@ describe("skillmux doctor against a remote server", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("open: ok - /health/ready answered; the server is not ready.");
     expect(result.stdout).toContain("readiness: not_ready (retrieval: none yet)");
+  });
+
+  test("against a server older than the token tiers, a working admin tier covers a refused /status", async () => {
+    preTiers = true;
+    requiredToken = "server-token";
+    adminToken = "admin-token";
+    recordLocalResolve(0);
+    serverTopK = 5;
+    const result = await doctorWith({ SKILLMUX_ADMIN_TOKEN: "admin-token" }, "--json");
+    expect(result.exitCode).toBe(0);
+    const data = JSON.parse(result.stdout).data;
+    expect(data.tiers[1].state).toBe("refused");
+    expect(data.tiers[2].state).toBe("ok");
+    expect(data.failed_tiers).toEqual([]);
+    expect(data.settings_drift).toEqual([{ key: "output.top_k", local: 10, remote: 5 }]);
+  });
+
+  test("a --stats-port surface passes the open tier through /health", async () => {
+    statsOnly = true;
+    const result = await doctor();
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("open: ok - /health answered, but this port does not serve /health/ready");
+    expect(result.stdout).toContain("version: unknown");
+  });
+
+  test("--json names the tiers that make doctor fail", async () => {
+    requiredToken = "the-token";
+    const result = await doctorWith({ SKILLMUX_ADMIN_TOKEN: "" }, "--json");
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout).data.failed_tiers).toEqual(["server_token"]);
   });
 
   test("a patch-only gap is shown but not warned about, and --json carries tiers and drift", async () => {
