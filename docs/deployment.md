@@ -413,9 +413,11 @@ header, including MCP clients and curl, do not need a CORS entry.
 The `Authorization` example above is for an MCP client calling `/mcp`.
 Administrative requests instead use the token named by `server.admin.token_env`.
 
-Keep `trust_proxy = false` unless a trusted reverse proxy overwrites
-`X-Forwarded-For`. A client can spoof that header when it reaches Skillmux
-directly.
+Keep `trust_proxy = false` unless a proxy sits in front of Skillmux. A client
+can spoof `X-Forwarded-For` when it reaches Skillmux directly. Behind a reverse
+proxy or an MCP gateway, list its address in `trust_proxy`, so the limit applies
+to each forwarded client rather than to the proxy as a whole. See
+[Rate limiting and proxies](configuration.md#rate-limiting-and-proxies).
 
 `skillmux serve --transport http` enforces this itself: it refuses to bind a
 non-loopback hostname (including Docker's default `0.0.0.0`) while

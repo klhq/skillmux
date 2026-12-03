@@ -8,19 +8,19 @@ describe("RateLimiter", () => {
 
     const first = limiter.check({
       nowMs,
-      auth_enabled: false,
+      verified_token: null,
       req: new Request("http://localhost/"),
       server: { requestIP: () => ({ address: "203.0.113.10" }) },
     });
     const second = limiter.check({
       nowMs,
-      auth_enabled: false,
+      verified_token: null,
       req: new Request("http://localhost/"),
       server: { requestIP: () => ({ address: "203.0.113.10" }) },
     });
     const third = limiter.check({
       nowMs,
-      auth_enabled: false,
+      verified_token: null,
       req: new Request("http://localhost/"),
       server: { requestIP: () => ({ address: "203.0.113.10" }) },
     });
@@ -36,10 +36,10 @@ describe("RateLimiter", () => {
     const request = new Request("http://localhost/");
     const server = { requestIP: () => ({ address: "203.0.113.10" }) };
 
-    limiter.check({ nowMs, auth_enabled: false, req: request, server });
-    limiter.check({ nowMs, auth_enabled: false, req: request, server });
-    limiter.check({ nowMs, auth_enabled: false, req: request, server });
-    const rejected = limiter.check({ nowMs, auth_enabled: false, req: request, server });
+    limiter.check({ nowMs, verified_token: null, req: request, server });
+    limiter.check({ nowMs, verified_token: null, req: request, server });
+    limiter.check({ nowMs, verified_token: null, req: request, server });
+    const rejected = limiter.check({ nowMs, verified_token: null, req: request, server });
 
     expect(rejected.allowed).toBe(false);
     expect(rejected.retryAfterSeconds).toBe(20);
@@ -52,10 +52,10 @@ describe("RateLimiter", () => {
     const server = { requestIP: () => ({ address: "203.0.113.10" }) };
     const startMs = 1_700_000_000_000;
 
-    limiter.check({ nowMs: startMs, auth_enabled: false, req: request, server });
+    limiter.check({ nowMs: startMs, verified_token: null, req: request, server });
     const afterHalfSecond = limiter.check({
       nowMs: startMs + 500,
-      auth_enabled: false,
+      verified_token: null,
       req: request,
       server,
     });
@@ -70,10 +70,10 @@ describe("RateLimiter", () => {
     const server = { requestIP: () => ({ address: "203.0.113.10" }) };
     const startMs = 1_700_000_000_000;
 
-    limiter.check({ nowMs: startMs, auth_enabled: false, req: request, server });
+    limiter.check({ nowMs: startMs, verified_token: null, req: request, server });
     const muchLater = limiter.check({
       nowMs: startMs + 120_000,
-      auth_enabled: false,
+      verified_token: null,
       req: request,
       server,
     });
@@ -83,156 +83,187 @@ describe("RateLimiter", () => {
     expect(muchLater.headers["X-RateLimit-Remaining"]).toBe("1");
   });
 
-  test("uses Bearer token as the rate limiting identifier when auth_enabled is true", () => {
+  test("keys a verified token apart from the address, so agents sharing an address keep separate limits", () => {
     const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1 });
     const nowMs = 1_700_000_000_000;
     const sharedIpServer = { requestIP: () => ({ address: "203.0.113.10" }) };
+    const req = new Request("http://localhost/");
 
-    const tokenAFirst = limiter.check({
-      nowMs,
-      auth_enabled: true,
-      req: new Request("http://localhost/", { headers: { authorization: "Bearer token-a" } }),
-      server: sharedIpServer,
-    });
-    const tokenBFirst = limiter.check({
-      nowMs,
-      auth_enabled: true,
-      req: new Request("http://localhost/", { headers: { authorization: "Bearer token-b" } }),
-      server: sharedIpServer,
-    });
-
-    expect(tokenAFirst.allowed).toBe(true);
-    expect(tokenBFirst.allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server: sharedIpServer, verified_token: "server" }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server: sharedIpServer, verified_token: "admin" }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server: sharedIpServer, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server: sharedIpServer, verified_token: "server" }).allowed).toBe(false);
   });
 
-  test("uses server.requestIP(req)?.address as the identifier when auth_enabled is false", () => {
+  test("an unverified bearer string does not pick a bucket, so random tokens share the address's limit", () => {
     const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1 });
     const nowMs = 1_700_000_000_000;
-    const requestA = new Request("http://localhost/");
-    const requestB = new Request("http://localhost/");
+    const server = { requestIP: () => ({ address: "203.0.113.10" }) };
+    const withToken = (token: string) =>
+      new Request("http://localhost/", { headers: { authorization: `Bearer ${token}` } });
 
-    const firstIpA = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: requestA,
-      server: { requestIP: () => ({ address: "203.0.113.10" }) },
-    });
-    const firstIpB = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: requestB,
-      server: { requestIP: () => ({ address: "203.0.113.11" }) },
-    });
+    expect(limiter.check({ nowMs, req: withToken("random-1"), server, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: withToken("random-2"), server, verified_token: null }).allowed).toBe(false);
+  });
+
+  test("uses the peer address when no token was verified", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1 });
+    const nowMs = 1_700_000_000_000;
+    const req = new Request("http://localhost/");
+
+    const firstIpA = limiter.check({ nowMs, req, server: { requestIP: () => ({ address: "203.0.113.10" }) }, verified_token: null });
+    const firstIpB = limiter.check({ nowMs, req, server: { requestIP: () => ({ address: "203.0.113.11" }) }, verified_token: null });
 
     expect(firstIpA.allowed).toBe(true);
     expect(firstIpB.allowed).toBe(true);
   });
 
-  test("ignores client-supplied X-Forwarded-For by default, sharing one fallback bucket (anti-spoofing)", () => {
+  test("ignores X-Forwarded-For without trust_proxy, so a spoofed header buys no fresh bucket", () => {
     const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1 });
     const nowMs = 1_700_000_000_000;
+    const server = { requestIP: () => ({ address: "203.0.113.10" }) };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
 
-    const first = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: new Request("http://localhost/", { headers: { "x-forwarded-for": "198.51.100.42, 10.0.0.1" } }),
-      server: { requestIP: () => null },
-    });
-    // A spoofed, distinct X-Forwarded-For must NOT buy a fresh bucket without trust_proxy.
-    const second = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: new Request("http://localhost/", { headers: { "x-forwarded-for": "198.51.100.42, 10.0.0.2" } }),
-      server: { requestIP: () => null },
-    });
-
-    expect(first.allowed).toBe(true);
-    expect(second.allowed).toBe(false);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.42"), server, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.43"), server, verified_token: null }).allowed).toBe(false);
   });
 
-  test("honors X-Forwarded-For when trust_proxy is true and server.requestIP(req) is unavailable", () => {
+  test("with trust_proxy = true, a real peer address no longer hides the forwarded client", () => {
     const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
     const nowMs = 1_700_000_000_000;
+    const gateway = { requestIP: () => ({ address: "10.0.0.5" }) };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
 
-    const first = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: new Request("http://localhost/", { headers: { "x-forwarded-for": "198.51.100.42, 10.0.0.1" } }),
-      server: { requestIP: () => null },
-    });
-    const second = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: new Request("http://localhost/", { headers: { "x-forwarded-for": "198.51.100.43, 10.0.0.2" } }),
-      server: { requestIP: () => null },
-    });
-
-    expect(first.allowed).toBe(true);
-    expect(second.allowed).toBe(true);
+    // Two agents behind one gateway, sharing its token, keep separate buckets.
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.42"), server: gateway, verified_token: "server" }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.43"), server: gateway, verified_token: "server" }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.42"), server: gateway, verified_token: "server" }).allowed).toBe(false);
   });
 
-  test("falls back to 127.0.0.1 when neither requestIP nor X-Forwarded-For are available", () => {
+  test("takes the right-most forwarded hop, which the proxy wrote, not entries the client sent", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
+    const nowMs = 1_700_000_000_000;
+    const proxy = { requestIP: () => ({ address: "10.0.0.5" }) };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+
+    expect(limiter.check({ nowMs, req: forwarded("1.1.1.1, 198.51.100.42"), server: proxy, verified_token: null }).allowed).toBe(true);
+    // A new spoofed left-hand entry from the same client does not buy a fresh bucket.
+    expect(limiter.check({ nowMs, req: forwarded("2.2.2.2, 198.51.100.42"), server: proxy, verified_token: null }).allowed).toBe(false);
+  });
+
+  test("a trust_proxy list honors only listed peers and skips listed hops", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: ["10.0.0.0/8"] });
+    const nowMs = 1_700_000_000_000;
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+    const listedPeer = { requestIP: () => ({ address: "::ffff:10.0.0.5" }) };
+    const otherPeer = { requestIP: () => ({ address: "203.0.113.10" }) };
+
+    // Two proxies in a row: the client is the first hop that is not a listed proxy.
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.42, 10.1.1.1"), server: listedPeer, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.42, 10.2.2.2"), server: listedPeer, verified_token: null }).allowed).toBe(false);
+    // A peer outside the list cannot choose its bucket through the header.
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.50"), server: otherPeer, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.51"), server: otherPeer, verified_token: null }).allowed).toBe(false);
+  });
+
+  test("a malformed right-most hop falls back to the token or the peer instead of a client entry", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
+    const nowMs = 1_700_000_000_000;
+    const proxy = { requestIP: () => ({ address: "10.0.0.5" }) };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.42, unknown"), server: proxy, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.43, unknown"), server: proxy, verified_token: null }).allowed).toBe(false);
+  });
+
+  test("drops a port from a forwarded hop, and matches list entries in IPv4-mapped form", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: ["::ffff:10.0.0.5"] });
+    const nowMs = 1_700_000_000_000;
+    const proxy = { requestIP: () => ({ address: "10.0.0.5" }) };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.1:51234"), server: proxy, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.1:40000"), server: proxy, verified_token: null }).allowed).toBe(false);
+    expect(limiter.check({ nowMs, req: forwarded("[2001:db8::1]:443"), server: proxy, verified_token: null }).allowed).toBe(true);
+  });
+
+  test("an unknown peer reads the header only under trust_proxy = true", () => {
+    const nowMs = 1_700_000_000_000;
+    const noPeer = { requestIP: () => null };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+
+    const any = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
+    expect(any.check({ nowMs, req: forwarded("198.51.100.1"), server: noPeer, verified_token: null }).allowed).toBe(true);
+    expect(any.check({ nowMs, req: forwarded("198.51.100.2"), server: noPeer, verified_token: null }).allowed).toBe(true);
+
+    const listed = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: ["10.0.0.5"] });
+    expect(listed.check({ nowMs, req: forwarded("198.51.100.1"), server: noPeer, verified_token: null }).allowed).toBe(true);
+    expect(listed.check({ nowMs, req: forwarded("198.51.100.2"), server: noPeer, verified_token: null }).allowed).toBe(false);
+  });
+
+  test("a gateway that forwards nothing is one client", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
+    const nowMs = 1_700_000_000_000;
+    const gateway = { requestIP: () => ({ address: "10.0.0.5" }) };
+    const req = new Request("http://localhost/");
+
+    expect(limiter.check({ nowMs, req, server: gateway, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server: gateway, verified_token: null }).allowed).toBe(false);
+  });
+
+  test("shares one bucket when neither a peer address nor a token is known", () => {
     const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1 });
     const nowMs = 1_700_000_000_000;
+    const req = new Request("http://localhost/");
+    const server = { requestIP: () => null };
 
-    const first = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: new Request("http://localhost/"),
-      server: { requestIP: () => null },
-    });
-    const second = limiter.check({
-      nowMs,
-      auth_enabled: false,
-      req: new Request("http://localhost/"),
-      server: { requestIP: () => null },
-    });
-
-    expect(first.allowed).toBe(true);
-    expect(second.allowed).toBe(false);
+    expect(limiter.check({ nowMs, req, server, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server, verified_token: null }).allowed).toBe(false);
   });
 
-  test("caps the bucket map at max_buckets by evicting the oldest entry (SMX-93)", () => {
-    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, max_buckets: 2 });
+  test("reads its settings on every check, so a reload applies without a restart", () => {
+    let settings = { enabled: false, requests_per_minute: 1 };
+    const limiter = new RateLimiter(() => settings);
     const nowMs = 1_700_000_000_000;
-    const server = { requestIP: () => null };
-    const reqFor = (id: string) =>
-      new Request("http://localhost/", { headers: { authorization: `Bearer ${id}` } });
-    const check = (id: string) => limiter.check({ nowMs, auth_enabled: true, req: reqFor(id), server });
+    const req = new Request("http://localhost/");
+    const server = { requestIP: () => ({ address: "203.0.113.10" }) };
 
-    expect(check("a").allowed).toBe(true); // bucket a created, exhausted
-    expect(check("b").allowed).toBe(true); // bucket b created, exhausted; map at capacity {a, b}
-    expect(check("c").allowed).toBe(true); // new id at capacity: evicts oldest (a); map is now {b, c}
-    expect(check("a").allowed).toBe(true); // a's bucket was evicted, so it gets a fresh one
+    expect(limiter.check({ nowMs, req, server, verified_token: null }).headers).toEqual({});
+    settings = { enabled: true, requests_per_minute: 1 };
+    expect(limiter.check({ nowMs, req, server, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req, server, verified_token: null }).allowed).toBe(false);
   });
 
-  test("touching a bucket protects it from eviction ahead of idler ones (LRU, SMX-93)", () => {
-    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, max_buckets: 2 });
-    const nowMs = 1_700_000_000_000;
-    const server = { requestIP: () => null };
-    const reqFor = (id: string) =>
-      new Request("http://localhost/", { headers: { authorization: `Bearer ${id}` } });
-    const check = (id: string) => limiter.check({ nowMs, auth_enabled: true, req: reqFor(id), server });
+  // Eviction is keyed by peer address here, since tokens map to two buckets at most.
+  const byAddress = (limiter: RateLimiter, nowMs: number) => (id: string) =>
+    limiter.check({ nowMs, req: new Request("http://localhost/"), server: { requestIP: () => ({ address: id }) }, verified_token: null });
 
-    expect(check("a").allowed).toBe(true); // bucket a created, exhausted
-    expect(check("b").allowed).toBe(true); // bucket b created, exhausted; map at capacity {a, b}
-    expect(check("a").allowed).toBe(false); // touch a: still exhausted, but now most-recently-used
-    expect(check("c").allowed).toBe(true); // new id at capacity: evicts LRU (b), not a; map is now {a, c}
-    expect(check("a").allowed).toBe(false); // a survived eviction: still the same exhausted bucket
-    expect(check("b").allowed).toBe(true); // b's bucket was evicted, so it gets a fresh one
+  test("caps the bucket map at max_buckets by evicting the oldest entry", () => {
+    const check = byAddress(new RateLimiter({ enabled: true, requests_per_minute: 1 }, { max_buckets: 2 }), 1_700_000_000_000);
+
+    expect(check("10.0.0.1").allowed).toBe(true); // bucket a created, exhausted
+    expect(check("10.0.0.2").allowed).toBe(true); // bucket b created, exhausted; map at capacity {a, b}
+    expect(check("10.0.0.3").allowed).toBe(true); // new id at capacity: evicts oldest (a); map is now {b, c}
+    expect(check("10.0.0.1").allowed).toBe(true); // a's bucket was evicted, so it gets a fresh one
+  });
+
+  test("touching a bucket protects it from eviction ahead of idler ones (LRU)", () => {
+    const check = byAddress(new RateLimiter({ enabled: true, requests_per_minute: 1 }, { max_buckets: 2 }), 1_700_000_000_000);
+
+    expect(check("10.0.0.1").allowed).toBe(true); // bucket a created, exhausted
+    expect(check("10.0.0.2").allowed).toBe(true); // bucket b created, exhausted; map at capacity {a, b}
+    expect(check("10.0.0.1").allowed).toBe(false); // touch a: still exhausted, but now most-recently-used
+    expect(check("10.0.0.3").allowed).toBe(true); // new id at capacity: evicts LRU (b), not a; map is now {a, c}
+    expect(check("10.0.0.1").allowed).toBe(false); // a survived eviction: still the same exhausted bucket
+    expect(check("10.0.0.2").allowed).toBe(true); // b's bucket was evicted, so it gets a fresh one
   });
 
   test("does not evict buckets while under max_buckets capacity", () => {
-    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, max_buckets: 10_000 });
-    const nowMs = 1_700_000_000_000;
-    const server = { requestIP: () => null };
-    const reqFor = (id: string) =>
-      new Request("http://localhost/", { headers: { authorization: `Bearer ${id}` } });
-    const check = (id: string) => limiter.check({ nowMs, auth_enabled: true, req: reqFor(id), server });
+    const check = byAddress(new RateLimiter({ enabled: true, requests_per_minute: 1 }, { max_buckets: 10_000 }), 1_700_000_000_000);
 
-    expect(check("a").allowed).toBe(true);
-    for (let i = 0; i < 100; i++) check(`filler-${i}`);
-    expect(check("a").allowed).toBe(false); // a's bucket must still be the original exhausted one
+    expect(check("10.0.0.1").allowed).toBe(true);
+    for (let i = 0; i < 100; i++) check(`10.1.0.${i}`);
+    expect(check("10.0.0.1").allowed).toBe(false); // a's bucket must still be the original exhausted one
   });
 
   test("returns rate limit headers on allowed responses", () => {
@@ -240,7 +271,7 @@ describe("RateLimiter", () => {
 
     const result = limiter.check({
       nowMs: 1_700_000_000_000,
-      auth_enabled: false,
+      verified_token: null,
       req: new Request("http://localhost/"),
       server: { requestIP: () => ({ address: "203.0.113.10" }) },
     });

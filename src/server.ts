@@ -380,8 +380,9 @@ export async function startServer(opts?: {
     mcpHandler?: ReturnType<typeof createMcpHandler>,
     surface: "full" | "stats" = "full",
   ) => {
+    // Read on every request, so a reload of server.rate_limit applies without a restart.
     const rateLimiter = new RateLimiter(
-      config.server?.rate_limit || { enabled: false, requests_per_minute: 60 },
+      () => runningConfig().server?.rate_limit || { enabled: false, requests_per_minute: 60 },
     );
     const concurrencyLimiter = new ConcurrencyLimiter(
       config.server?.max_concurrent_requests ?? DEFAULT_MAX_CONCURRENT_REQUESTS,
@@ -466,12 +467,35 @@ export async function startServer(opts?: {
             });
           }
 
-          // Run rate limiter check
+          // The token settings come from the startup config: they need a restart, unlike
+          // server.rate_limit, which the limiter reads from the running config.
+          // Check the presented token before rate limiting, so only a verified token picks a
+          // bucket. Keyed on the raw string, a client sending a new random token each time
+          // would get a fresh bucket each time.
+          const authHeader = req.headers.get("authorization") || "";
+          const presented = authHeader.startsWith("Bearer ")
+            ? authHeader.slice(7)
+            : authHeader;
+          const adminTokenEnv = serverConfig.admin?.token_env || "SKILLMUX_ADMIN_TOKEN";
+          const expectedAdminToken = serverConfig.admin?.enabled
+            ? process.env[adminTokenEnv] || ""
+            : "";
+          const isAdmin =
+            !!presented &&
+            !!expectedAdminToken &&
+            safeTokenEquals(presented, expectedAdminToken);
+
+          const isServerToken =
+            !isAdmin &&
+            !!presented &&
+            serverConfig.auth_enabled &&
+            safeTokenEquals(presented, resolveAuthToken(serverConfig.auth_token_env) || "");
+
           const rateLimitResult = rateLimiter.check({
             nowMs: Date.now(),
-            auth_enabled: serverConfig.auth_enabled,
             req,
             server,
+            verified_token: isAdmin ? "admin" : isServerToken ? "server" : null,
           });
 
           if (!rateLimitResult.allowed) {
@@ -550,19 +574,6 @@ export async function startServer(opts?: {
           // token when server.auth_enabled is set. /admin/v1/* needs the admin token. The
           // admin token passes every tier, so an operator's context needs only that one,
           // while agents hold the server token and never gain admin rights.
-          const authHeader = req.headers.get("authorization") || "";
-          const presented = authHeader.startsWith("Bearer ")
-            ? authHeader.slice(7)
-            : authHeader;
-          const adminTokenEnv = serverConfig.admin?.token_env || "SKILLMUX_ADMIN_TOKEN";
-          const expectedAdminToken = serverConfig.admin?.enabled
-            ? process.env[adminTokenEnv] || ""
-            : "";
-          const isAdmin =
-            !!presented &&
-            !!expectedAdminToken &&
-            safeTokenEquals(presented, expectedAdminToken);
-
           if (serverConfig.auth_enabled && !isAdmin && !url.pathname.startsWith("/admin/v1/")) {
             const expectedToken = resolveAuthToken(serverConfig.auth_token_env);
             if (!expectedToken) {

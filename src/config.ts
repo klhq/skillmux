@@ -1,3 +1,4 @@
+import { parseTrustProxyValue, trustProxyEntryError } from "./trusted-proxies";
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -118,7 +119,13 @@ const configSchema = z.object({
     rate_limit: z.object({
       enabled: z.boolean(),
       requests_per_minute: z.number().int().positive(),
-      trust_proxy: z.boolean().optional(),
+      trust_proxy: z.union([
+        z.boolean(),
+        z.array(z.string().superRefine((entry, ctx) => {
+          const error = trustProxyEntryError(entry);
+          if (error) ctx.addIssue({ code: "custom", message: error });
+        })),
+      ]).optional(),
     }).strict().optional(),
     admin: z.object({
       enabled: z.boolean(),
@@ -697,7 +704,7 @@ export async function loadConfig(path?: string): Promise<Config> {
 
       const rateLimitTrustProxyStr = getEnv("SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY", "HTTP_RATE_LIMIT_TRUST_PROXY");
       if (rateLimitTrustProxyStr) {
-        merged.server.rate_limit.trust_proxy = rateLimitTrustProxyStr === "true";
+        merged.server.rate_limit.trust_proxy = parseTrustProxyValue(rateLimitTrustProxyStr);
       }
     }
 
