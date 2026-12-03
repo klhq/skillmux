@@ -15,7 +15,10 @@ export interface ServeOverrides {
 export interface ServeArgs {
   transport: ServeTransport;
   port?: number;
-  statsPort?: number;
+  /** Port of the management listener a stdio server opens beside its transport. */
+  managementPort?: number;
+  /** "stats" when the port came from the deprecated --stats-port, which keeps its old, narrow surface. */
+  managementSurface?: "full" | "stats";
   overrides: ServeOverrides;
 }
 
@@ -47,8 +50,13 @@ export function parseServeArgs(args: string[]): ServeArgs {
       parsed.transport = value;
     } else if (option === "--port") {
       parsed.port = portValue(option, value);
-    } else if (option === "--stats-port") {
-      parsed.statsPort = portValue(option, value);
+    } else if (option === "--management-port" || option === "--stats-port") {
+      if (parsed.managementPort !== undefined) {
+        throw new Error("--management-port and --stats-port open the same listener; pass one of them once");
+      }
+      parsed.managementPort = portValue(option, value);
+      // --stats-port keeps the surface it always had, so an upgrade never widens an open port.
+      parsed.managementSurface = option === "--stats-port" ? "stats" : "full";
     } else if (option === "--vault") {
       parsed.overrides.vault = absolutePath(requiredValue(option, value));
     } else if (option === "--state-dir") {

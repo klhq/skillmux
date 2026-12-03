@@ -325,19 +325,20 @@ skillmux report --context prod --since 7d
 `--context` and bare `--server` both hit `GET /stats` on the target and require
 an HTTP transport listening there. A stdio-only deployment (the common case
 for an MCP server spawned by a host over stdin/stdout) has no such listener by
-default. Give it a narrow, read-only one — just `/health` and `/stats`, none
-of the MCP tool surface — without switching its primary transport:
+default. Give it a management port without switching its primary transport.
+The port serves what the HTTP transport serves except the MCP endpoint:
 
 ```sh
-skillmux serve --transport stdio --stats-port 4317
+skillmux serve --transport stdio --management-port 4317
 ```
 
-The stats port inherits the same `[server]` bind-posture rule as the `http`
+The management port inherits the same `[server]` bind-posture rule as the `http`
 transport (see [Configuration](configuration.md#http-server)): binding it
 to anything other than a loopback address requires `server.auth_enabled =
-true` with a token, or it refuses to start. `--stats-port` is rejected
-alongside `--transport http`, since that transport already serves `/stats` on
-`--port`.
+true` with a token, or it refuses to start. `--management-port` is rejected
+alongside `--transport http`, since that transport already serves the same
+routes on `--port`. See
+[Managing a stdio deployment](deployment.md#managing-a-stdio-deployment).
 
 `--context`/`--server` work the same way for `audit prune`, `eval`, `eval
 promote`, and `doctor` — each hits the matching `/admin/v1/*` route on the
