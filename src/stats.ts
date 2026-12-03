@@ -76,6 +76,11 @@ export interface StatsResponse {
   degraded_count: number;
   average_latency_ms: number;
   skills: SkillStat[];
+  /**
+   * True when `skills` carries fetch counts and last-use times. Set on every response that has
+   * them, even with no skills, so a client can tell an empty list from a server that predates them.
+   */
+  skill_fetch_counts?: boolean;
   top_empty_shortlist_queries: EmptyShortlistQuery[];
   acceptance: AcceptanceSignal;
   top_unused_shortlist_queries: EmptyShortlistQuery[];
@@ -247,6 +252,7 @@ export function computeStats(
     degraded_count,
     average_latency_ms,
     skills,
+    skill_fetch_counts: true,
     top_empty_shortlist_queries,
     acceptance,
     top_unused_shortlist_queries,

@@ -336,7 +336,8 @@ Skills that appear in the usage but not in this vault are listed last, which
 shows usage of skills that were renamed or removed. The tiers always come from
 the local vault and `skillmux.toml`, so run `--placement` where you change pins.
 A server from before this view sends no fetch counts; the view then shows `?`
-for them and flags no skill as fetched often.
+for them and flags no skill, since a pinned skill fetched by id would otherwise
+look unused.
 
 `--since` accepts windows such as `1h`, `7d`, and `1m`, plus absolute dates and
 timestamps.

@@ -22,6 +22,12 @@ function statsWith(skills: StatsResponse["skills"]): StatsResponse {
   return { ...computeStats([], since, until), skills };
 }
 
+/** Stats as a server before the placement view sends them: candidate counts and no marker. */
+function oldServerStats(skills: StatsResponse["skills"]): StatsResponse {
+  const { skill_fetch_counts: _, ...rest } = computeStats([], since, until);
+  return { ...rest, skills };
+}
+
 const usage = statsWith([
   { skill_id: "mcp-hot", candidate_count: 9, fetch_count: FREQUENT_FETCHES, last_candidate_at: "2026-12-07T00:00:00.000Z", last_fetch_at: "2026-12-06T00:00:00.000Z" },
   { skill_id: "mcp-warm", candidate_count: 3, fetch_count: FREQUENT_FETCHES - 1, last_candidate_at: null, last_fetch_at: null },
@@ -60,12 +66,20 @@ describe("placement view", () => {
     });
   });
 
-  test("a server without fetch counts leaves them unknown and flags nothing as fetched often", () => {
-    const old = statsWith([{ skill_id: "mcp-hot", candidate_count: 9 }]);
+  test("a server without fetch counts leaves them unknown and flags nothing", () => {
+    const old = oldServerStats([{ skill_id: "mcp-hot", candidate_count: 9 }]);
     const view = buildPlacementView(vault, old);
     expect(view.fetch_counts_available).toBe(false);
-    expect(view.skills.find((skill) => skill.skill_id === "mcp-hot")).toMatchObject({ fetch_count: null, flag: null });
+    // A pinned skill fetched by id but never shortlisted would otherwise look unused.
+    expect(view.skills.every((skill) => skill.fetch_count === null && skill.flag === null)).toBe(true);
     expect(renderPlacementView(view, old)).toContain("fetch counts: not sent by this server");
+  });
+
+  test("an old server's empty skill list still reads as unknown fetch counts, and a new one's as zero", () => {
+    expect(buildPlacementView(vault, oldServerStats([])).fetch_counts_available).toBe(false);
+    const fresh = buildPlacementView(vault, statsWith([]));
+    expect(fresh.fetch_counts_available).toBe(true);
+    expect(fresh.skills.find((skill) => skill.skill_id === "core-idle")?.flag).toBe("no_routed_use");
   });
 
   test("the text view has a block per tier, the group names and a note on each flag", () => {

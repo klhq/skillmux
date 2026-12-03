@@ -2409,46 +2409,58 @@ describe("skillmux report CLI", () => {
 
   test("--placement joins this vault's tiers with usage from any source", async () => {
     const root = mkdtempSync(join(tmpdir(), "skillmux-report-placement-"));
-    const vault = join(root, "vault");
-    for (const id of ["pinned-skill", "routed-skill"]) {
-      mkdirSync(join(vault, id), { recursive: true });
-      writeFileSync(join(vault, id, "SKILL.md"), `---\nname: ${id}\ndescription: ${id}\n---\nbody`);
+    try {
+      const vault = join(root, "vault");
+      for (const id of ["pinned-skill", "routed-skill"]) {
+        mkdirSync(join(vault, id), { recursive: true });
+        writeFileSync(join(vault, id, "SKILL.md"), `---\nname: ${id}\ndescription: ${id}\n---\nbody`);
+      }
+      writeFileSync(join(vault, "skillmux.toml"), '[core]\nskills = ["pinned-skill"]\n');
+      const configPath = join(root, "config.toml");
+      writeFileSync(configPath, `vault_path = "${vault}"\nstate_dir = "${join(root, "state")}"\n`);
+      const db = openAudit(join(root, "state"));
+      for (let i = 0; i < 5; i++) {
+        const ts = new Date(Date.now() - i * 60_000).toISOString();
+        insertAudit(db, { ts, query: `q${i}`, retrieval: "lexical", candidates: [{ skill_id: "routed-skill", score: 1 }], latency_ms: 1 });
+        insertFetch(db, { ts, skill_id: "routed-skill", resolve_audit_id: i + 1, rank_at_resolve: 1 });
+      }
+      db.close();
+
+      const json = await runCliEnv(["report", "--since", "30d", "--placement", "--json"], { SKILLMUX_CONFIG: configPath });
+      expect(json.exitCode).toBe(0);
+      const placement = JSON.parse(json.stdout).data.placement;
+      expect(placement.skills).toMatchObject([
+        { skill_id: "pinned-skill", placement: "core", flag: "no_routed_use" },
+        { skill_id: "routed-skill", placement: "mcp-only", candidate_count: 5, fetch_count: 5, flag: "fetched_often" },
+      ]);
+
+      const human = await runCliEnv(["report", "--since", "30d", "--placement"], { SKILLMUX_CONFIG: configPath });
+      expect(human.exitCode).toBe(0);
+      expect(human.stdout).toContain("MCP only (1):");
+      expect(human.stdout).toContain("<- fetched often: consider core or a project group");
+      expect(human.stdout).not.toContain("requests: total=");
+
+      // An export read on a machine without the vault cannot say which tier a skill is in.
+      const out = join(root, "audit.jsonl");
+      await runCliEnv(["audit", "export", "--out", out], { SKILLMUX_CONFIG: configPath });
+      const elsewhere = join(root, "elsewhere.toml");
+      writeFileSync(elsewhere, `vault_path = "${join(root, "absent")}"\nstate_dir = "${join(root, "state2")}"\n`);
+      const noVault = await runCliEnv(["report", "--from", out, "--since", "30d", "--placement"], { SKILLMUX_CONFIG: elsewhere });
+      expect(noVault.exitCode).not.toBe(0);
+      expect(noVault.stderr).toContain("--placement reads skill tiers from the vault on this machine");
+
+      // A local vault is enough when the main vault is absent.
+      const localOnly = join(root, "local-only.toml");
+      writeFileSync(
+        localOnly,
+        `vault_path = "${join(root, "absent")}"\nlocal_vault_paths = ["${vault}"]\nstate_dir = "${join(root, "state3")}"\n`,
+      );
+      const fromLocal = await runCliEnv(["report", "--from", out, "--since", "30d", "--placement", "--json"], { SKILLMUX_CONFIG: localOnly });
+      expect(fromLocal.exitCode).toBe(0);
+      expect(JSON.parse(fromLocal.stdout).data.placement.skills.map((skill: { skill_id: string }) => skill.skill_id)).toContain("routed-skill");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    writeFileSync(join(vault, "skillmux.toml"), '[core]\nskills = ["pinned-skill"]\n');
-    const configPath = join(root, "config.toml");
-    writeFileSync(configPath, `vault_path = "${vault}"\nstate_dir = "${join(root, "state")}"\n`);
-    const db = openAudit(join(root, "state"));
-    for (let i = 0; i < 5; i++) {
-      const ts = new Date(Date.now() - i * 60_000).toISOString();
-      insertAudit(db, { ts, query: `q${i}`, retrieval: "lexical", candidates: [{ skill_id: "routed-skill", score: 1 }], latency_ms: 1 });
-      insertFetch(db, { ts, skill_id: "routed-skill", resolve_audit_id: i + 1, rank_at_resolve: 1 });
-    }
-    db.close();
-
-    const json = await runCliEnv(["report", "--since", "30d", "--placement", "--json"], { SKILLMUX_CONFIG: configPath });
-    expect(json.exitCode).toBe(0);
-    const placement = JSON.parse(json.stdout).data.placement;
-    expect(placement.skills).toMatchObject([
-      { skill_id: "pinned-skill", placement: "core", flag: "no_routed_use" },
-      { skill_id: "routed-skill", placement: "mcp-only", candidate_count: 5, fetch_count: 5, flag: "fetched_often" },
-    ]);
-
-    const human = await runCliEnv(["report", "--since", "30d", "--placement"], { SKILLMUX_CONFIG: configPath });
-    expect(human.exitCode).toBe(0);
-    expect(human.stdout).toContain("MCP only (1):");
-    expect(human.stdout).toContain("<- fetched often: consider core or a project group");
-    expect(human.stdout).not.toContain("requests: total=");
-
-    // An export read on a machine without the vault cannot say which tier a skill is in.
-    const out = join(root, "audit.jsonl");
-    await runCliEnv(["audit", "export", "--out", out], { SKILLMUX_CONFIG: configPath });
-    const elsewhere = join(root, "elsewhere.toml");
-    writeFileSync(elsewhere, `vault_path = "${join(root, "absent")}"\nstate_dir = "${join(root, "state2")}"\n`);
-    const noVault = await runCliEnv(["report", "--from", out, "--since", "30d", "--placement"], { SKILLMUX_CONFIG: elsewhere });
-    expect(noVault.exitCode).not.toBe(0);
-    expect(noVault.stderr).toContain("--placement reads skill tiers from the vault on this machine");
-
-    rmSync(root, { recursive: true, force: true });
   });
 
   test("an empty --db window names the database and its newest request", async () => {

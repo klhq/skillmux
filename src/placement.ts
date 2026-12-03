@@ -39,8 +39,8 @@ const PLACEMENT_ORDER: PlacementEntry["placement"][] = ["core", "project", "mcp-
  */
 export function buildPlacementView(vaultSkills: readonly SkillListEntry[], stats: StatsResponse): PlacementView {
   const usage = new Map(stats.skills.map((skill) => [skill.skill_id, skill]));
-  // A server before the placement view sends candidate counts only.
-  const fetch_counts_available = stats.skills.every((skill) => skill.fetch_count !== undefined);
+  // A server before the placement view sends candidate counts only, and no marker.
+  const fetch_counts_available = stats.skill_fetch_counts === true;
   const entry = (
     skill_id: string,
     placement: PlacementEntry["placement"],
@@ -51,7 +51,10 @@ export function buildPlacementView(vaultSkills: readonly SkillListEntry[], stats
     const fetch_count = fetch_counts_available ? (used?.fetch_count ?? 0) : null;
     let flag: PlacementFlag | null = null;
     if (placement === "mcp-only" && fetch_count !== null && fetch_count >= FREQUENT_FETCHES) flag = "fetched_often";
-    if ((placement === "core" || placement === "project") && candidate_count === 0 && !fetch_count) flag = "no_routed_use";
+    // Without fetch counts, a pinned skill fetched by id but never shortlisted would look unused.
+    if ((placement === "core" || placement === "project") && candidate_count === 0 && fetch_count === 0) {
+      flag = "no_routed_use";
+    }
     return {
       skill_id,
       placement,
@@ -93,7 +96,7 @@ function day(ts: string | null): string {
 export function renderPlacementView(view: PlacementView, stats: Pick<StatsResponse, "since" | "until">): string {
   const lines = [`window: ${stats.since} .. ${stats.until}`];
   if (!view.fetch_counts_available) {
-    lines.push("fetch counts: not sent by this server; upgrade it to see fetches and flag MCP-only skills");
+    lines.push("fetch counts: not sent by this server; upgrade it to see fetches and to flag skills");
   }
   const width = Math.max(10, ...view.skills.map((skill) => skill.skill_id.length));
   for (const placement of PLACEMENT_ORDER) {

@@ -139,9 +139,10 @@ function emitReport(
 /** The skills of this machine's vault with their tiers, which the placement view needs. */
 async function placementFor(stats: StatsResponse): Promise<PlacementView> {
   const config = await loadConfig();
-  if (!existsSync(expandHome(config.vault_path))) {
+  const vaults = [config.vault_path, ...config.local_vault_paths];
+  if (!vaults.some((path) => existsSync(expandHome(path)))) {
     throw new Error(
-      `--placement reads skill tiers from the vault on this machine, and ${config.vault_path} does not exist. ` +
+      `--placement reads skill tiers from the vault on this machine, and none of ${vaults.join(", ")} exists. ` +
         "Run it where the vault and skillmux.toml live.",
     );
   }
