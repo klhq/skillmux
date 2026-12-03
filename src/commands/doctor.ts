@@ -86,21 +86,18 @@ export async function runDoctor(options: {
   parseDoctorArgs(options.args ?? []);
   if (options.context.type === "remote") {
     const context = options.context;
-    const [status, caps] = await Promise.all([
-      options.adapter.configStatus(),
+    const [{ status, effective: remoteEffective }, caps] = await Promise.all([
+      options.adapter.configSnapshot(),
       options.adapter.getCapabilities(),
     ]);
     const versionDrift = compareVersions(packageJson.version, status.version);
-    // The settings comparison needs the admin config endpoint and a readable local config.
-    // Either can be missing, and neither should stop doctor from reporting the rest.
+    // The server's status and config come from one read. The local config can be missing or
+    // invalid, and that should not stop doctor from reporting the rest.
     let settingsDrift: ReturnType<typeof diffRetrievalSettings> | null = null;
     let settingsNote: string | null = null;
     try {
-      const [remoteConfig, localConfig] = await Promise.all([
-        options.adapter.getConfigShow(),
-        getEffectiveConfig(resolveConfigPath()),
-      ]);
-      settingsDrift = diffRetrievalSettings(localConfig.effective, remoteConfig.effective);
+      const localConfig = await getEffectiveConfig(resolveConfigPath());
+      settingsDrift = diffRetrievalSettings(localConfig.effective, remoteEffective);
     } catch (error) {
       settingsNote = `settings comparison skipped: ${error instanceof Error ? error.message : String(error)}`;
     }
