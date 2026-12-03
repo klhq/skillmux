@@ -155,7 +155,7 @@ const TOOLS_LIST_TTL_MS = 3_600_000;
  * cheap and side-effect-free: runtime state (index, embedder, audit DB) lives
  * in router-core, not here.
  */
-export function createMcpServer(): McpServer {
+export function createMcpServer(options: { onToolCall?: (tool: string) => void } = {}): McpServer {
   const server = new McpServer(
     { name: "skillmux", version: packageJson.version },
     {
@@ -176,6 +176,7 @@ export function createMcpServer(): McpServer {
       inputSchema: RESOLVE_SKILL_TOOL.inputSchema,
     },
     async ({ query, top_k }) => {
+      options.onToolCall?.(RESOLVE_SKILL_TOOL.name);
       const startTime = performance.now();
       try {
         const result = await resolveSkill({ query, top_k });
@@ -205,6 +206,7 @@ export function createMcpServer(): McpServer {
       inputSchema: FETCH_SKILL_TOOL.inputSchema,
     },
     async ({ skill_id, request_id, path, parent_fetch_id }) => {
+      options.onToolCall?.(FETCH_SKILL_TOOL.name);
       try {
         const result = await fetchSkill({ skill_id, request_id, path, parent_fetch_id });
         const { body, correlation, ...meta } = result;
@@ -269,6 +271,8 @@ export async function startServer(opts?: {
   transport?: "stdio" | "http";
   port?: number;
   managementPort?: number;
+  /** "stats" is the surface the deprecated --stats-port flag always had: /health and /stats only. */
+  managementSurface?: "full" | "stats";
   config?: Config;
   clients?: Partial<Clients>;
   configPath?: string;
@@ -338,9 +342,11 @@ export async function startServer(opts?: {
 
   const transportType = opts?.transport ?? "stdio";
   const managementPort = opts?.managementPort;
+  const managementSurface = opts?.managementSurface ?? "full";
   if (managementPort !== undefined && transportType === "http") {
+    const flag = managementSurface === "stats" ? "--stats-port" : "--management-port";
     throw new Error(
-      "skillmux: --management-port is not supported with --transport http; the http transport already serves the management routes on --port",
+      `skillmux: ${flag} is not supported with --transport http; the http transport already serves the management routes on --port`,
     );
   }
 
@@ -357,8 +363,14 @@ export async function startServer(opts?: {
    * come through here, so the two serve the same health, metrics, stats and admin routes
    * under the same bind, auth, rate and concurrency rules. Without an `mcpHandler` the
    * listener has no MCP endpoint and answers 404 where the http transport would serve one.
+   * The "stats" surface is what --stats-port has always served: /health and /stats, with
+   * no origin check. An upgrade must not widen a port an operator opened as read-only.
    */
-  const listen = (port: number, mcpHandler?: ReturnType<typeof createMcpHandler>) => {
+  const listen = (
+    port: number,
+    mcpHandler?: ReturnType<typeof createMcpHandler>,
+    surface: "full" | "stats" = "full",
+  ) => {
     const rateLimiter = new RateLimiter(
       config.server?.rate_limit || { enabled: false, requests_per_minute: 60 },
     );
@@ -430,7 +442,7 @@ export async function startServer(opts?: {
               : origin
             : "";
 
-          if (origin && !isAllowed) {
+          if (origin && !isAllowed && surface === "full") {
             return new Response("CORS origin not allowed", { status: 403 });
           }
 
@@ -470,6 +482,9 @@ export async function startServer(opts?: {
           }
 
           const url = new URL(req.url);
+          if (surface === "stats" && !["/health", "/health/live", "/stats"].includes(url.pathname)) {
+            return new Response("Not Found", { status: 404 });
+          }
           if (req.method === "GET") {
             if (url.pathname === "/health" || url.pathname === "/health/live") {
               const headers = new Headers({ "Content-Type": "application/json" });
@@ -897,7 +912,23 @@ export async function startServer(opts?: {
     return { hostname, port: bunServer.port, stop: () => bunServer.stop(true) };
   };
 
-  const managementHandle = managementPort !== undefined ? listen(managementPort) : undefined;
+  // The management listener is a convenience beside the MCP transport. A host that starts one
+  // skillmux per session gives every process the same port, and all but the first would find
+  // it taken. Losing the listener is then better than losing the MCP tools. An unsafe bind is
+  // a different matter and stays fatal.
+  let managementHandle: ReturnType<typeof listen> | undefined;
+  if (managementPort !== undefined && transportType === "stdio") {
+    try {
+      managementHandle = listen(managementPort, undefined, managementSurface);
+      // stderr, because stdout carries the MCP protocol.
+      console.error(`skillmux: management listener on ${managementHandle.hostname}:${managementHandle.port}`);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EADDRINUSE") throw error;
+      console.error(
+        `skillmux: WARNING: management port ${managementPort} is already in use, so this process serves MCP without a management listener`,
+      );
+    }
+  }
 
   if (transportType === "http") {
     // The handler applies its own body cap (4 MiB by default); keep it equal
@@ -932,7 +963,9 @@ export async function startServer(opts?: {
       },
     };
   } else {
-    const stdio = serveStdio(() => createMcpServer(), {
+    // The http transport counts requests at the HTTP layer. stdio has no such layer, so the
+    // tool calls are counted here and /metrics on the management port still shows traffic.
+    const stdio = serveStdio(() => createMcpServer({ onToolCall: (tool) => metricsRegistry.recordRequest(tool) }), {
       onerror: (err) => console.error(...redactedErrorLog("skillmux mcp error:", err, redact)),
     });
     let stopped = false;

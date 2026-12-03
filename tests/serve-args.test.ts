@@ -8,12 +8,19 @@ describe("parseServeArgs", () => {
       transport: "http",
       port: 0,
       managementPort: 9,
+      managementSurface: "full",
       overrides: {},
     });
   });
 
-  test("still accepts --stats-port as the old name for --management-port", () => {
-    expect(parseServeArgs(["--stats-port", "9"]).managementPort).toBe(9);
+  test("--stats-port opens the same listener with its old, narrow surface", () => {
+    expect(parseServeArgs(["--stats-port", "9"])).toMatchObject({ managementPort: 9, managementSurface: "stats" });
+  });
+
+  test("rejects --management-port and --stats-port together, in either order", () => {
+    const message = "--management-port and --stats-port open the same listener";
+    expect(() => parseServeArgs(["--management-port", "1", "--stats-port", "2"])).toThrow(message);
+    expect(() => parseServeArgs(["--stats-port", "2", "--management-port", "1"])).toThrow(message);
   });
 
   test("reads --vault, --state-dir and --host", () => {

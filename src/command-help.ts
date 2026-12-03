@@ -43,7 +43,8 @@ usage:
 --transport defaults to stdio. --management-port opens an HTTP listener beside a
 stdio transport. It serves what the http transport serves except the MCP
 endpoint: health, readiness, metrics, stats and, when server.admin.enabled is
-set, the admin API. --stats-port is the deprecated name for the same flag.
+set, the admin API. The deprecated --stats-port opens the same listener with
+only /health and /stats.
 
 --vault, --state-dir and --host set the vault path, the state directory and the
 HTTP bind address without a config file, for a shared server started under

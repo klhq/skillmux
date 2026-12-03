@@ -205,8 +205,15 @@ The port serves everything the HTTP transport serves except the MCP endpoint:
 settings as the HTTP transport: the bind address, `auth_enabled`, the rate
 limit and the admin token. It binds `127.0.0.1` unless `server.hostname` says
 otherwise, and an address other machines can reach requires
-`server.auth_enabled = true`. Publish the port from the container, then point a
-context at it:
+`server.auth_enabled = true`. As on the HTTP transport, `/health`,
+`/health/ready` and `/metrics` answer without a token, so keep the port off
+networks that should not see the version and the usage counters.
+
+With `server.auth_enabled`, a request to `/admin/v1/*` has to pass the ordinary
+token check and the admin token check with one `Authorization` header. Set both
+variables to the same value, or the admin routes answer 401.
+
+Publish the port from the container, then point a context at it:
 
 ```sh
 skillmux context add gateway --server http://gateway.internal:4317 --token-env SKILLMUX_ADMIN_TOKEN
@@ -214,12 +221,20 @@ skillmux --context gateway report --since 7d
 skillmux --context gateway doctor
 ```
 
-The port lives as long as the stdio process. A host that starts skillmux for
-one session and stops it afterwards has nothing to reach between sessions. Two
-processes on one machine cannot share a port number.
+The server writes the bound address to stderr at startup, which is where to
+find the port after `--management-port 0`. The port lives as long as the stdio
+process. A host that starts skillmux for one session and stops it afterwards
+has nothing to reach between sessions. When a host runs several skillmux
+processes with the same port number, the first one gets the listener. The
+others print a warning and serve MCP without one.
 
-`--stats-port` is the earlier name for this flag, from when the port served
-only `/health` and `/stats`. It still works and prints a deprecation note.
+On this port `skill_router_requests_total` counts tool calls only. The HTTP
+transport also counts protocol requests such as `tools/list`.
+
+`--stats-port` is the earlier flag. It still works, prints a deprecation note,
+and keeps its original surface of `/health` and `/stats`, so upgrading does not
+open the admin API on a port that was read-only. Switch to `--management-port`
+to get the rest.
 
 ### Reading audit data from a stdio deployment
 
