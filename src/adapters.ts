@@ -60,6 +60,8 @@ export interface ContextAdapter {
   configDiff(): Promise<{ diff: Record<string, { prior: unknown; resulting: unknown }> }>;
   configSet(key: string, rawValStr: string, opts?: { dryRun?: boolean }): Promise<SetConfigResult>;
   configStatus(): Promise<ConfigStatusResponse>;
+  /** Status and effective config from one read, so a reload between two requests cannot mix revisions. */
+  configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config }>;
   getStats(since: string): Promise<StatsResponse>;
   auditPrune(opts?: AuditPruneOptions): Promise<AuditPruneResult>;
   auditCount(older_than?: string): Promise<AuditPruneResult>;
@@ -152,6 +154,11 @@ export class LocalAdapter implements ContextAdapter {
 
   async configStatus(): Promise<ConfigStatusResponse> {
     return getLocalConfigStatus(this.configPath);
+  }
+
+  async configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config }> {
+    const [status, show] = await Promise.all([this.configStatus(), this.getConfigShow()]);
+    return { status, effective: show.effective };
   }
 
   async getStats(since: string): Promise<StatsResponse> {
@@ -395,6 +402,14 @@ export class RemoteAdapter implements ContextAdapter {
       throw new Error(`Remote status fetch failed (${status}): ${data?.message || data}`);
     }
     return data.runtime;
+  }
+
+  async configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config }> {
+    const { status, data } = await this.fetchJson("/admin/v1/config");
+    if (status !== 200) {
+      throw new Error(`Remote status fetch failed (${status}): ${data?.message || data}`);
+    }
+    return { status: data.runtime, effective: data.effective };
   }
 
   async getStats(since: string): Promise<StatsResponse> {

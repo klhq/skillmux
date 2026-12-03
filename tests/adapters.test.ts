@@ -216,6 +216,13 @@ describe("Local and Remote Target Adapters (AC3, AC7, AC10)", () => {
     expect(typeof remoteShow.effective).toBe("object");
     expect(localShow.sources).toBeDefined();
     expect(remoteShow.sources).toBeDefined();
+
+    const localSnap = await localAdapter.configSnapshot();
+    const remoteSnap = await remoteAdapter.configSnapshot();
+    for (const snap of [localSnap, remoteSnap]) {
+      expect(typeof snap.status.version).toBe("string");
+      expect(snap.effective.output.top_k).toBe(localShow.effective.output.top_k);
+    }
   });
 
   it("local and remote adapters have matching contract shapes for getStats (AC1, AC2)", async () => {
