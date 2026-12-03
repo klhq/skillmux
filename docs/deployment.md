@@ -389,6 +389,23 @@ Enable the admin API and use a separate admin token in server configuration.
 Read [CLI reference](cli.md#administrative-http-api-adminv1) for routes and
 [Configuration](configuration.md#http-server) for reload behavior.
 
+### Keeping client and server in step
+
+The CLI that syncs pins and the server that answers `resolve_skill` are separate
+installs and can run different versions and different retrieval settings. A
+shortlist then depends on which side answered. `skillmux --context prod doctor`
+prints the server version beside the client's and warns when they differ by a
+minor version or more. It also compares `output.top_k`, `output.max_top_k`, the
+`recall` limits and the embedding and reranker models, and prints each
+difference. The settings comparison needs the admin API. Endpoints and tokens
+are not compared, because they legitimately differ between a workstation and a
+server.
+
+A server built from a pinned source commit, for example inside another
+service's container, does not follow the client's upgrades. Give it its own
+upgrade step and re-run `doctor` after each client upgrade. Fixes released
+after the pinned commit do not apply to routing until the server is rebuilt.
+
 Named contexts administer the deployed server only — configuration, stats,
 audit prune, evaluation, and remote diagnostics. They do not install, pin,
 synchronize, or otherwise manage skill directories on remote agent machines.
