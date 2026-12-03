@@ -63,7 +63,7 @@ describe("GET /stats", () => {
     expect(body.retrieval_totals).toEqual({ exact: 0, reranked: 1, hybrid: 0, lexical: 0 });
     expect(body.degraded_count).toBe(0);
     expect(body.average_latency_ms).toBe(12);
-    expect(body.skills).toEqual([{ skill_id: "example-skill", candidate_count: 1 }]);
+    expect(body.skills).toMatchObject([{ skill_id: "example-skill", candidate_count: 1 }]);
     expect(body.top_empty_shortlist_queries).toEqual([]);
 
     await handle.stop();

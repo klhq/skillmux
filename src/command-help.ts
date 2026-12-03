@@ -193,10 +193,16 @@ creates one.`,
   report: `report: show routing/fetch-outcome audit statistics
 
 usage:
-  skillmux report [--context <name> | --server <url> | --db <path> | --from <export.jsonl>] --since <window> [--json]
+  skillmux report [--context <name> | --server <url> | --db <path> | --from <export.jsonl>] --since <window> [--placement] [--json]
 
 --from reads a file written by "skillmux audit export". A relative --since
-window counts back from the time of the export.`,
+window counts back from the time of the export.
+
+--placement prints each skill of this machine's vault under its tier (core,
+project groups, MCP only) with its shortlist and fetch counts and when it was
+last used, and flags MCP-only skills fetched often and pinned skills with no
+routed use. The usage can come from any source above; the tiers come from the
+local vault and skillmux.toml.`,
 
   audit: `audit: prune or export the audit database
 

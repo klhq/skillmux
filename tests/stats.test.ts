@@ -58,6 +58,24 @@ describe("parseSince", () => {
 });
 
 describe("computeStats", () => {
+  test("counts every fetch per skill, keeps the newest shortlist and fetch times, and lists skills only fetched", () => {
+    const rows = [
+      auditRow({ id: 1, ts: "2026-07-10T01:00:00.000Z", candidates: [{ skill_id: "a", score: 1 }] }),
+      auditRow({ id: 2, ts: "2026-07-10T03:00:00.000Z", candidates: [{ skill_id: "a", score: 1 }] }),
+    ];
+    const fetches = [
+      fetchRow({ id: 1, skill_id: "a", resolve_audit_id: 1, rank_at_resolve: 1, ts: "2026-07-10T01:00:05.000Z" }),
+      fetchRow({ id: 2, skill_id: "a", resolve_audit_id: null, ts: "2026-07-10T02:00:00.000Z" }),
+      fetchRow({ id: 3, skill_id: "by-id", resolve_audit_id: null, ts: "2026-07-10T04:00:00.000Z" }),
+    ];
+    const result = computeStats(rows, since, until, fetches);
+    expect(result.skills).toEqual([
+      { skill_id: "a", candidate_count: 2, fetch_count: 2, last_candidate_at: "2026-07-10T03:00:00.000Z", last_fetch_at: "2026-07-10T02:00:00.000Z" },
+      { skill_id: "by-id", candidate_count: 0, fetch_count: 1, last_candidate_at: null, last_fetch_at: "2026-07-10T04:00:00.000Z" },
+    ]);
+    expect(renderStatsText(result)).toContain("  a candidate=2 fetch=2");
+  });
+
   const since = new Date("2026-06-19T00:00:00.000Z");
   const until = new Date("2026-07-19T00:00:00.000Z");
 
@@ -126,7 +144,7 @@ describe("computeStats", () => {
     const result = computeStats(rows, since, until);
 
     // writing-clearly has 2 requests, alpha-skill and beta-skill each have 1 request (tie broken alphabetically), code-review has 1 request
-    expect(result.skills).toEqual([
+    expect(result.skills).toMatchObject([
       { skill_id: "writing-clearly", candidate_count: 2 },
       { skill_id: "alpha-skill", candidate_count: 1 },
       { skill_id: "beta-skill", candidate_count: 1 },
@@ -169,7 +187,7 @@ describe("computeStats", () => {
 
     const result = computeStats(rows, since, until);
 
-    expect(result.skills).toEqual([
+    expect(result.skills).toMatchObject([
       { skill_id: "Skill-Z", candidate_count: 1 },
       { skill_id: "skill-a", candidate_count: 1 },
     ]);
@@ -458,7 +476,7 @@ describe("getStats", () => {
     expect(result.total_requests).toBe(1);
     expect(result.empty_shortlist_count).toBe(0);
     expect(result.retrieval_totals).toEqual({ exact: 0, reranked: 1, hybrid: 0, lexical: 0 });
-    expect(result.skills).toEqual([{ skill_id: "writing-clearly", candidate_count: 1 }]);
+    expect(result.skills).toMatchObject([{ skill_id: "writing-clearly", candidate_count: 1 }]);
     expect(result.until).toBe(now.toISOString());
 
     db.close();
