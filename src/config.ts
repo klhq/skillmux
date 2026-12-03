@@ -225,7 +225,12 @@ export function rerankerFingerprint(config: Config): string | undefined {
 }
 
 export function expandHome(path: string): string {
-  return path.startsWith("~") ? join(homedir(), path.slice(1)) : path;
+  return expandHomeFrom(path, homedir());
+}
+
+/** expandHome against an explicit home directory, for callers that take one as an option. */
+export function expandHomeFrom(path: string, home: string): string {
+  return path.startsWith("~") ? join(home, path.slice(1)) : path;
 }
 
 /**
