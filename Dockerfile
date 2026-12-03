@@ -36,7 +36,7 @@ RUN set -eux; \
 # HuggingFace — on every unrelated source change, which is what made CI flaky.
 FROM base AS models
 COPY scripts/download-models.ts scripts/
-COPY src/agent-ids.ts src/config.ts src/embedding-format.ts src/git-url.ts src/models.ts src/types.ts src/
+COPY src/agent-ids.ts src/config.ts src/embedding-format.ts src/git-url.ts src/models.ts src/trusted-proxies.ts src/types.ts src/
 ENV SKILLMUX_MODELS_DIR=/models
 RUN bun run scripts/download-models.ts
 

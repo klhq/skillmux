@@ -492,7 +492,29 @@ Defaults are loopback-only (`hostname = "127.0.0.1"`) with CORS deny-by-default 
 
 `max_body_bytes` (default 1 MiB) and `max_concurrent_requests` (default 100) are positive resource bounds on the `--transport http` listener: unlike `rate_limit`, which is opt-in and off by default, these apply out of the box so the transport is never unbounded by omission. A request whose body exceeds `max_body_bytes` is rejected with `413 Payload Too Large` before it's fully read; once `max_concurrent_requests` requests are in flight, an additional request is rejected with `503 Service Unavailable`. Both are unrelated to `rate_limit`, which bounds request *count* per client over time rather than body size or concurrency.
 
-Before exposing HTTP beyond localhost, set `hostname` to a reachable interface, `auth_enabled = true` with a token, and populate `allowed_origins` with the specific origins that need browser access. `rate_limit.trust_proxy` should stay `false` unless a trusted reverse proxy sets `X-Forwarded-For`: it's otherwise a client-controlled, spoofable header, and trusting it defeats per-client rate limiting.
+Before exposing HTTP beyond localhost, set `hostname` to a reachable interface, `auth_enabled = true` with a token, and populate `allowed_origins` with the specific origins that need browser access.
+
+### Rate limiting and proxies
+
+`rate_limit` gives each client a bucket of `requests_per_minute` requests that refills continuously. A request counts against one client, chosen in this order:
+
+1. The client address a trusted proxy forwarded in `X-Forwarded-For`, when `trust_proxy` trusts the peer that connected.
+2. The token, when the request carried the server token or the admin token. Each of the two has one bucket.
+3. The peer address that connected.
+
+A token that matches neither does not pick a bucket, so a client cannot escape the limit by sending a new random token on each request. Its requests count against its address.
+
+`trust_proxy` takes three forms:
+
+- `false`, the default, ignores `X-Forwarded-For`. A client that reaches skillmux directly can write anything in that header.
+- `true` trusts whichever peer connects. Use it only when a single proxy is the only thing that can reach the port.
+- A list of addresses and CIDR ranges, such as `["10.0.0.0/8", "172.17.0.1"]`, trusts only those peers.
+
+Each proxy appends the address it saw to `X-Forwarded-For`, and entries to the left are whatever the client sent. skillmux therefore reads the header from the right. With `true`, the client is the right-most entry. With a list, entries that are themselves listed proxies are skipped, so a chain of listed proxies still finds the client. An entry that is not an IP address stops the walk, and the request falls back to its token or peer address. `SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY` takes `true`, `false` or a comma-separated list, and so does `config set`.
+
+**Behind an MCP gateway.** A gateway such as Bifrost connects to skillmux itself and usually sends one token for every agent behind it. If the gateway forwards each agent's address in `X-Forwarded-For`, list the gateway in `trust_proxy` and each agent gets its own bucket. If it forwards nothing, every agent behind it shares one bucket. Size `requests_per_minute` for the whole gateway then, or leave per-agent limits to the gateway's own rate limiter.
+
+`rate_limit` reloads without a restart, so a changed limit or proxy list applies to the next request.
 
 `server.auth_token_env` names the server token that AI clients use for `/mcp`,
 and that also opens `/stats` and `/status`. `server.admin.token_env` names a

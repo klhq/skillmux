@@ -302,3 +302,14 @@ test("the admin environment variables mask their keys, so config set refuses the
     else process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV = saved.tokenEnv;
   }
 });
+
+describe("config set server.rate_limit.trust_proxy", () => {
+  test("takes true, false, or a comma-separated list of addresses and ranges", async () => {
+    const { parseDottedValue } = await import("../src/config-service");
+    const key = "server.rate_limit.trust_proxy";
+    expect(parseDottedValue(key, "true")).toBe(true);
+    expect(parseDottedValue(key, "false")).toBe(false);
+    expect(parseDottedValue(key, "10.0.0.0/8, ::1")).toEqual(["10.0.0.0/8", "::1"]);
+    expect(() => parseDottedValue(key, "yes")).toThrow('"yes" is not an IP address or CIDR range');
+  });
+});

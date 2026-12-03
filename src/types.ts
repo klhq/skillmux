@@ -99,7 +99,8 @@ export type InferenceConfig = LocalInferenceConfig | RemoteInferenceConfig;
 export interface RateLimitConfig {
   enabled: boolean;
   requests_per_minute: number;
-  trust_proxy?: boolean;
+  /** `true` trusts any peer, a list names proxy addresses or CIDR ranges. */
+  trust_proxy?: boolean | string[];
 }
 
 /** `skillmux vault push` support. Off unless enabled, because it lets an admin token replace the served vault. */

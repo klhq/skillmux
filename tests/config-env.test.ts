@@ -464,6 +464,20 @@ requests_per_minute = 60
     const config = await loadConfig(path);
     expect(config.server?.rate_limit?.trust_proxy).toBe(true);
   });
+
+  test("SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY takes a comma-separated list of proxies", async () => {
+    const path = await configFile(`[server.rate_limit]\nenabled = true\nrequests_per_minute = 60\n`);
+    process.env.SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY = "10.0.0.0/8, 172.17.0.1";
+    const config = await loadConfig(path);
+    expect(config.server?.rate_limit?.trust_proxy).toEqual(["10.0.0.0/8", "172.17.0.1"]);
+  });
+
+  test("a trust_proxy entry that is not an address or CIDR range is rejected", async () => {
+    const path = await configFile(`[server.rate_limit]\nenabled = true\nrequests_per_minute = 60\ntrust_proxy = ["10.0.0.0/33"]\n`);
+    await expect(loadConfig(path)).rejects.toThrow("prefix length outside 0-32");
+    const named = await configFile(`[server.rate_limit]\nenabled = true\nrequests_per_minute = 60\ntrust_proxy = ["gateway"]\n`);
+    await expect(loadConfig(named)).rejects.toThrow('gateway\\" is not an IP address or CIDR range');
+  });
 });
 
 describe("audit configuration (AC12)", () => {

@@ -1,3 +1,4 @@
+import { parseTrustProxyValue, trustProxyEntryError } from "./trusted-proxies";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -304,6 +305,16 @@ export function parseDottedValue(key: string, valueStr: string): unknown {
       `vault_url must be a git URL (https://, ssh://, git://, file://) or user@host:path, got "${valueStr}"`,
     );
   }
+  if (key === "server.rate_limit.trust_proxy") {
+    const setting = parseTrustProxyValue(valueStr);
+    for (const entry of Array.isArray(setting) ? setting : []) {
+      const error = trustProxyEntryError(entry);
+      if (error) {
+        throw new Error(`Key "${key}" expects true, false, or a comma-separated list of IP addresses and CIDR ranges: ${error}`);
+      }
+    }
+    return setting;
+  }
   if (valueStr === "true") return true;
   if (valueStr === "false") return false;
   if (/^-?\d+$/.test(valueStr)) return parseInt(valueStr, 10);
@@ -333,7 +344,6 @@ export function parseDottedValue(key: string, valueStr: string): unknown {
     "server.auth_enabled",
     "server.admin.enabled",
     "server.rate_limit.enabled",
-    "server.rate_limit.trust_proxy",
   ]);
 
   if (booleanKeys.has(key)) {
