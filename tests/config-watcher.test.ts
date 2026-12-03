@@ -236,6 +236,29 @@ describe("ConfigWatcher", () => {
     }
   });
 
+  test("reloads the rate limit and the trusted proxy list without a restart", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillmux-cw-rate-"));
+    dirs.push(root);
+    const tomlPath = join(root, "config.toml");
+    const withRateLimit = (rpm: number, trust: string) =>
+      `${baseToml(20)}\n[server.rate_limit]\nenabled = true\nrequests_per_minute = ${rpm}\ntrust_proxy = ${trust}\n`;
+    writeToml(tomlPath, withRateLimit(60, "false"));
+
+    const received: Config[] = [];
+    const watcher = await ConfigWatcher.start(tomlPath, {
+      onReload: (config) => received.push(config),
+      onError: () => {},
+    });
+
+    writeToml(tomlPath, withRateLimit(10, '["172.17.0.1"]'));
+    await waitFor(() => received.length > 0);
+    const status = watcher.reloadStatus();
+    watcher.stop();
+
+    expect(status.restart_required_keys).toEqual([]);
+    expect(received.at(-1)!.server?.rate_limit).toEqual({ enabled: true, requests_per_minute: 10, trust_proxy: ["172.17.0.1"] });
+  });
+
   test("should detect changes made via atomic rename (rename-based saves)", async () => {
     const root = mkdtempSync(join(tmpdir(), "skillmux-cw-rename-"));
     dirs.push(root);

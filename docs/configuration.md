@@ -508,9 +508,11 @@ A token that matches neither does not pick a bucket, so a client cannot escape t
 
 - `false`, the default, ignores `X-Forwarded-For`. A client that reaches skillmux directly can write anything in that header.
 - `true` trusts whichever peer connects. Use it only when a single proxy is the only thing that can reach the port.
-- A list of addresses and CIDR ranges, such as `["10.0.0.0/8", "172.17.0.1"]`, trusts only those peers.
+- A list of addresses and CIDR ranges, such as `["172.17.0.1", "10.0.5.0/29"]`, trusts only those peers.
 
-Each proxy appends the address it saw to `X-Forwarded-For`, and entries to the left are whatever the client sent. skillmux therefore reads the header from the right. With `true`, the client is the right-most entry. With a list, entries that are themselves listed proxies are skipped, so a chain of listed proxies still finds the client. An entry that is not an IP address stops the walk, and the request falls back to its token or peer address. `SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY` takes `true`, `false` or a comma-separated list, and so does `config set`.
+List the proxies only. A trusted peer chooses its bucket through the header, so a client whose own address falls inside a listed range, such as an agent on the same Docker network as the gateway, can send a new address on each request and is never limited. Prefer single addresses, and keep any range narrow enough to hold nothing but proxies.
+
+Each proxy appends the address it saw to `X-Forwarded-For`, and entries to the left are whatever the client sent. skillmux therefore reads the header from the right. With `true`, the client is the right-most entry. With a list, entries that are themselves listed proxies are skipped, so a chain of listed proxies still finds the client. A port after an address, as in `203.0.113.5:4711`, is dropped before matching. An entry that is not an IP address stops the walk, and the request falls back to its token or peer address. When the listener cannot report the peer address, only `true` reads the header. `SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY` takes `true`, `false` (in any case) or a comma-separated list, and so does `config set`. Any other value, such as `yes`, stops the config from loading instead of silently meaning `false`.
 
 **Behind an MCP gateway.** A gateway such as Bifrost connects to skillmux itself and usually sends one token for every agent behind it. If the gateway forwards each agent's address in `X-Forwarded-For`, list the gateway in `trust_proxy` and each agent gets its own bucket. If it forwards nothing, every agent behind it shares one bucket. Size `requests_per_minute` for the whole gateway then, or leave per-agent limits to the gateway's own rate limiter.
 

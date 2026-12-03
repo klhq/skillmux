@@ -467,6 +467,8 @@ export async function startServer(opts?: {
             });
           }
 
+          // The token settings come from the startup config: they need a restart, unlike
+          // server.rate_limit, which the limiter reads from the running config.
           // Check the presented token before rate limiting, so only a verified token picks a
           // bucket. Keyed on the raw string, a client sending a new random token each time
           // would get a fresh bucket each time.

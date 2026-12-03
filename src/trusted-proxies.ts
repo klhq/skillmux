@@ -7,21 +7,34 @@ import { BlockList, isIP } from "node:net";
  */
 export type TrustProxySetting = boolean | string[];
 
-/** Strips the IPv4-mapped IPv6 prefix a dual-stack listener reports, so 10.0.0.1 matches either way. */
+/**
+ * Reduces an address to the form the matcher compares: strips the brackets and port some
+ * proxies write ("[2001:db8::1]:443", "203.0.113.5:4711") and the IPv4-mapped IPv6 prefix a
+ * dual-stack listener reports, so 10.0.0.1 matches either way.
+ */
 export function normalizeAddress(address: string): string {
-  const trimmed = address.trim().replace(/^\[|\]$/g, "");
-  return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(trimmed) ? trimmed.slice(7) : trimmed;
+  let value = address.trim();
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(value);
+  if (bracketed) value = bracketed[1]!;
+  else if (/^\d+\.\d+\.\d+\.\d+:\d+$/.test(value)) value = value.slice(0, value.lastIndexOf(":"));
+  return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(value) ? value.slice(7) : value;
+}
+
+/** Splits an entry into its normalized address and its prefix length, if any. */
+function splitEntry(entry: string): { address: string; prefix: string | undefined; extra: boolean } {
+  const [address, prefix, ...rest] = entry.trim().split("/");
+  return { address: prefix === undefined ? normalizeAddress(address ?? "") : (address ?? ""), prefix, extra: rest.length > 0 };
 }
 
 /** Why a trust_proxy entry is not an IP address or CIDR range, or null when it is one. */
 export function trustProxyEntryError(entry: string): string | null {
-  const [address, prefix, extra] = entry.trim().split("/");
-  const family = isIP(address ?? "");
-  if (extra !== undefined || family === 0) return `"${entry}" is not an IP address or CIDR range`;
+  const { address, prefix, extra } = splitEntry(entry);
+  const family = isIP(address);
+  if (extra || family === 0) return `"${entry}" is not an IP address or CIDR range`;
   if (prefix === undefined) return null;
-  const bits = Number(prefix);
   const max = family === 4 ? 32 : 128;
-  if (!/^\d+$/.test(prefix) || bits > max) return `"${entry}" has a prefix length outside 0-${max}`;
+  if (!/^\d+$/.test(prefix)) return `"${entry}" needs a prefix length from 0 to ${max} after the slash`;
+  if (Number(prefix) > max) return `"${entry}" has a prefix length outside 0-${max}`;
   return null;
 }
 
@@ -31,8 +44,8 @@ export function trustProxyEntryError(entry: string): string | null {
  */
 export function parseTrustProxyValue(value: string): TrustProxySetting {
   const trimmed = value.trim();
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
+  if (trimmed.toLowerCase() === "true") return true;
+  if (trimmed.toLowerCase() === "false") return false;
   return trimmed.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 }
 
@@ -48,10 +61,10 @@ export function buildProxyMatcher(setting: TrustProxySetting | undefined): Proxy
   if (!setting || setting.length === 0) return { trusts: () => false, listed: () => false };
   const list = new BlockList();
   for (const entry of setting) {
-    const [address, prefix] = entry.trim().split("/");
-    const family = isIP(address!) === 6 ? "ipv6" : "ipv4";
-    if (prefix === undefined) list.addAddress(address!, family);
-    else list.addSubnet(address!, Number(prefix), family);
+    const { address, prefix } = splitEntry(entry);
+    const family = isIP(address) === 6 ? "ipv6" : "ipv4";
+    if (prefix === undefined) list.addAddress(address, family);
+    else list.addSubnet(address, Number(prefix), family);
   }
   const listed = (raw: string) => {
     const address = normalizeAddress(raw);
@@ -76,6 +89,7 @@ export function forwardedClient(header: string | null, matcher: ProxyMatcher): s
     if (isIP(hop) === 0) return null;
     if (!matcher.listed(hop)) return hop;
   }
-  // Every hop is a listed proxy: the request started on one of them.
+  // Every hop is a listed proxy, so each entry was written by the listed proxy to its right:
+  // the request started on a proxy. This trusts the list to hold proxies only.
   return hops[0] ?? null;
 }

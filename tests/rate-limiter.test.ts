@@ -176,6 +176,31 @@ describe("RateLimiter", () => {
     expect(limiter.check({ nowMs, req: forwarded("198.51.100.43, unknown"), server: proxy, verified_token: null }).allowed).toBe(false);
   });
 
+  test("drops a port from a forwarded hop, and matches list entries in IPv4-mapped form", () => {
+    const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: ["::ffff:10.0.0.5"] });
+    const nowMs = 1_700_000_000_000;
+    const proxy = { requestIP: () => ({ address: "10.0.0.5" }) };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.1:51234"), server: proxy, verified_token: null }).allowed).toBe(true);
+    expect(limiter.check({ nowMs, req: forwarded("198.51.100.1:40000"), server: proxy, verified_token: null }).allowed).toBe(false);
+    expect(limiter.check({ nowMs, req: forwarded("[2001:db8::1]:443"), server: proxy, verified_token: null }).allowed).toBe(true);
+  });
+
+  test("an unknown peer reads the header only under trust_proxy = true", () => {
+    const nowMs = 1_700_000_000_000;
+    const noPeer = { requestIP: () => null };
+    const forwarded = (xff: string) => new Request("http://localhost/", { headers: { "x-forwarded-for": xff } });
+
+    const any = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
+    expect(any.check({ nowMs, req: forwarded("198.51.100.1"), server: noPeer, verified_token: null }).allowed).toBe(true);
+    expect(any.check({ nowMs, req: forwarded("198.51.100.2"), server: noPeer, verified_token: null }).allowed).toBe(true);
+
+    const listed = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: ["10.0.0.5"] });
+    expect(listed.check({ nowMs, req: forwarded("198.51.100.1"), server: noPeer, verified_token: null }).allowed).toBe(true);
+    expect(listed.check({ nowMs, req: forwarded("198.51.100.2"), server: noPeer, verified_token: null }).allowed).toBe(false);
+  });
+
   test("a gateway that forwards nothing is one client", () => {
     const limiter = new RateLimiter({ enabled: true, requests_per_minute: 1, trust_proxy: true });
     const nowMs = 1_700_000_000_000;

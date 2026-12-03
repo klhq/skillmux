@@ -25,6 +25,10 @@ export const LIVE_RELOAD_KEYS = new Set([
   "inference.reranker.model",
   "inference.reranker.api_key_env",
   "inference.timeout_ms",
+  // The rate limiter reads the running config on every request.
+  "server.rate_limit.enabled",
+  "server.rate_limit.requests_per_minute",
+  "server.rate_limit.trust_proxy",
 ]);
 
 // ---------------------------------------------------------------------------

@@ -70,7 +70,8 @@ export class RateLimiter {
     const raw = input.server.requestIP(input.req)?.address;
     const peer = raw ? normalizeAddress(raw) : null;
     const matcher = this.proxyMatcher(trustProxy);
-    if (peer && matcher.trusts(peer)) {
+    // A listener that cannot name the peer, such as a unix socket, is trusted only by `true`.
+    if (peer ? matcher.trusts(peer) : trustProxy === true) {
       const client = forwardedClient(input.req.headers.get("x-forwarded-for"), matcher);
       if (client) return `addr:${client}`;
     }

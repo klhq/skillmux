@@ -309,6 +309,8 @@ describe("config set server.rate_limit.trust_proxy", () => {
     const key = "server.rate_limit.trust_proxy";
     expect(parseDottedValue(key, "true")).toBe(true);
     expect(parseDottedValue(key, "false")).toBe(false);
+    expect(parseDottedValue(key, "TRUE")).toBe(true);
+    expect(() => parseDottedValue(key, "10.0.0.0/")).toThrow("needs a prefix length from 0 to 32 after the slash");
     expect(parseDottedValue(key, "10.0.0.0/8, ::1")).toEqual(["10.0.0.0/8", "::1"]);
     expect(() => parseDottedValue(key, "yes")).toThrow('"yes" is not an IP address or CIDR range');
   });
