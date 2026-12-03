@@ -165,6 +165,38 @@ describe("skillmux index CLI (AC8)", () => {
     expect(existsSync(join(stateDir, "index.sqlite3"))).toBe(true);
   });
 
+  test("says why embeddings were skipped, not just that the endpoint was unreachable", async () => {
+    const result = await runCli("index");
+
+    expect(result.stdout).toMatch(/embeddings: skipped \(.+; lexical-only recall until next index\)/);
+    expect(result.stdout).not.toContain("embeddings: skipped (endpoint unreachable;");
+  });
+
+  test("names the cause when the endpoint answers but the request fails", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => new Response("model is not loaded", { status: 503 }),
+    });
+    try {
+      const failing = join(tmp, "config-embed-503.toml");
+      writeFileSync(
+        failing,
+        readFileSync(configPath, "utf8").replace(
+          "http://127.0.0.1:9/v1/embeddings",
+          `http://127.0.0.1:${server.port}/v1/embeddings`,
+        ),
+      );
+      const result = await runCliEnv(["index"], { SKILLMUX_CONFIG: failing });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("embeddings: skipped (");
+      expect(result.stdout).toContain("503");
+      expect(result.stdout).not.toContain("endpoint unreachable");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test("keeps a previously indexed skill and warns when its SKILL.md becomes unparseable", async () => {
     await runCli("index");
     writeFileSync(
