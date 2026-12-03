@@ -92,14 +92,15 @@ the table lists the shortest setup for each use case.
 
 An HTTP server has two separate surfaces:
 
-| Surface | User | Purpose | CLI required |
+| Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
-| `/mcp` | AI clients | Resolve and fetch skills | No |
-| `/admin/v1/*` (and `GET /stats`) | Operators | Inspect/update config, stats, audit prune, evaluation, and remote diagnostics | Yes, when using named CLI contexts |
+| `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
+| `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
+| `/admin/v1/*` | Operators, through named CLI contexts | Admin token, when `server.admin.enabled` | Inspect and change config, audit prune, evaluation, and vault push |
 
-MCP authentication protects `/mcp`; administrative authentication protects
-`/admin/v1/*`. Their bearer tokens are distinct and do not grant access across
-surfaces. A named CLI context is an operator connection to the deployed server,
+The server token protects `/mcp`, `/stats` and `/status`, and the admin token
+protects `/admin/v1/*`. The admin token also passes the server-token tier, so an
+operator needs one token, while an agent's token never grants admin rights. A named CLI context is an operator connection to the deployed server,
 not a way to manage skill directories on remote agent machines. The server
 and its full/slim images never manage host agent directories. See
 [Deployment](deployment.md#http-surfaces).

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import packageJson from "../package.json" with { type: "json" };
@@ -277,4 +277,28 @@ describe("vault_url key (AC16)", () => {
       expect(readFileSync(CONFIG_FILE, "utf-8")).toBe(before);
     },
   );
+});
+
+test("the admin environment variables mask their keys, so config set refuses them", () => {
+  const saved = { enabled: process.env.SKILLMUX_HTTP_ADMIN_ENABLED, tokenEnv: process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV };
+  try {
+    delete process.env.SKILLMUX_HTTP_ADMIN_ENABLED;
+    delete process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV;
+    expect(isEnvMasked("server.admin.enabled")).toBe(false);
+    // An empty value overrides nothing, so config set may still write the key.
+    process.env.SKILLMUX_HTTP_ADMIN_ENABLED = "";
+    process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV = "";
+    expect(isEnvMasked("server.admin.enabled")).toBe(false);
+    expect(isEnvMasked("server.admin.token_env")).toBe(false);
+    process.env.SKILLMUX_HTTP_ADMIN_ENABLED = "false";
+    process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV = "OPS_TOKEN";
+    expect(isEnvMasked("server.admin.enabled")).toBe(true);
+    expect(isEnvMasked("server.admin.token_env")).toBe(true);
+    expect(isEnvMasked("server.admin.enabled", false)).toBe(false);
+  } finally {
+    if (saved.enabled === undefined) delete process.env.SKILLMUX_HTTP_ADMIN_ENABLED;
+    else process.env.SKILLMUX_HTTP_ADMIN_ENABLED = saved.enabled;
+    if (saved.tokenEnv === undefined) delete process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV;
+    else process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV = saved.tokenEnv;
+  }
 });

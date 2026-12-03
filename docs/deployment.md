@@ -209,15 +209,11 @@ otherwise, and an address other machines can reach requires
 `/health/ready` and `/metrics` answer without a token, so keep the port off
 networks that should not see the version and the usage counters.
 
-With `server.auth_enabled`, a request to `/admin/v1/*` currently has to pass the
-ordinary token check and the admin token check with one `Authorization` header,
-so the admin routes answer 401 unless the two tokens are equal. Do not work
-around this by giving the two variables the same value: every agent holds the
-ordinary token, and an equal admin token would let any of them replace the
-vault or change the configuration. Until this is fixed (see
-[#277](https://github.com/klhq/skillmux/issues/277)), use the admin API on a
-listener with `auth_enabled` off and a loopback bind, for example from inside
-the container.
+A container can turn the admin API on without a config file:
+`SKILLMUX_HTTP_ADMIN_ENABLED=true` enables it, and `SKILLMUX_HTTP_ADMIN_TOKEN_ENV`
+names the variable that holds the admin token (`SKILLMUX_ADMIN_TOKEN` by
+default). The admin token passes every route on the port, so the context below
+needs nothing else, while the agents' server token stays out of `/admin/v1/*`.
 
 Publish the port from the container, then point a context at it:
 
@@ -289,14 +285,18 @@ deployment rarely needs `audit prune` at all.
 
 The shared server exposes two distinct HTTP surfaces:
 
-| Surface | User | Purpose | CLI required |
+| Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
-| `/mcp` | AI clients | Resolve and fetch skills | No |
-| `/admin/v1/*` (and `GET /stats`) | Operators | Inspect/update config, stats, audit prune, evaluation, and remote diagnostics | Yes, when using named CLI contexts |
+| `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
+| `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
+| `/admin/v1/*` | Operators, through named CLI contexts | Admin token, when `server.admin.enabled` | Inspect and change config, audit prune, evaluation, and vault push |
 
-Configure and distribute separate bearer tokens. An MCP token authenticates an
-AI client to `/mcp` only; an administrative token authenticates an operator to
-`/admin/v1/*` only. Neither token grants access to the other surface.
+Configure and distribute separate bearer tokens. Agents get the server token,
+which opens `/mcp`, `/stats` and `/status` and never `/admin/v1/*`. The admin
+token passes every tier, so an operator's context holds only that one. Keep the
+two different: every agent's MCP config holds the server token, and a prompt or
+a leaked config that reaches it must not be able to replace the vault or change
+the configuration.
 
 ### Stateless MCP over HTTP
 

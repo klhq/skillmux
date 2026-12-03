@@ -402,6 +402,54 @@ requests_per_minute = 75
     expect(config.server?.rate_limit).toEqual({ enabled: true, requests_per_minute: 84 });
   });
 
+  test("SKILLMUX_HTTP_ADMIN_ENABLED turns on the admin API without a [server.admin] table", async () => {
+    const path = await configFile(`vault_path = "/tmp/v"\n`);
+    process.env.SKILLMUX_HTTP_ADMIN_ENABLED = "true";
+    expect((await loadConfig(path)).server?.admin).toEqual({ enabled: true, token_env: "SKILLMUX_ADMIN_TOKEN" });
+    process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV = "OPS_TOKEN";
+    expect((await loadConfig(path)).server?.admin).toEqual({ enabled: true, token_env: "OPS_TOKEN" });
+  });
+
+  test("SKILLMUX_HTTP_ADMIN_ENABLED=false turns off an admin API the file enables, and keeps its other settings", async () => {
+    const path = await configFile(`
+[server]
+auth_enabled = false
+auth_token_env = "SKILLMUX_AUTH_TOKEN"
+allowed_origins = []
+[server.admin]
+enabled = true
+token_env = "FILE_TOKEN"
+[server.admin.vault_push]
+enabled = true
+`);
+    process.env.SKILLMUX_HTTP_ADMIN_ENABLED = "false";
+    const admin = (await loadConfig(path)).server?.admin;
+    expect(admin?.enabled).toBe(false);
+    expect(admin?.token_env).toBe("FILE_TOKEN");
+    expect(admin?.vault_push?.enabled).toBe(true);
+  });
+
+  test("empty admin variables, such as a compose default, override nothing", async () => {
+    const path = await configFile(`
+[server]
+auth_enabled = false
+auth_token_env = "SKILLMUX_AUTH_TOKEN"
+allowed_origins = []
+[server.admin]
+enabled = true
+token_env = "FILE_TOKEN"
+`);
+    process.env.SKILLMUX_HTTP_ADMIN_ENABLED = "";
+    process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV = "";
+    expect((await loadConfig(path)).server?.admin).toEqual({ enabled: true, token_env: "FILE_TOKEN" });
+  });
+
+  test("environment_overrides = false ignores SKILLMUX_HTTP_ADMIN_ENABLED", async () => {
+    const path = await configFile(`[config]\nenvironment_overrides = false\n`);
+    process.env.SKILLMUX_HTTP_ADMIN_ENABLED = "true";
+    expect((await loadConfig(path)).server?.admin).toBeUndefined();
+  });
+
   test("SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY overrides rate_limit.trust_proxy", async () => {
     const path = await configFile(`
 [server]

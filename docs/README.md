@@ -31,13 +31,14 @@ to customize behavior; see [Configuration](configuration.md#machine-config-boots
 
 ## HTTP surfaces
 
-| Surface | User | Purpose | CLI required |
+| Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
-| `/mcp` | AI clients | Resolve and fetch skills | No |
-| `/admin/v1/*` (and `GET /stats`) | Operators | Inspect/update config, stats, audit prune, evaluation, and remote diagnostics | Yes, when using named CLI contexts |
+| `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
+| `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
+| `/admin/v1/*` | Operators, through named CLI contexts | Admin token, when `server.admin.enabled` | Inspect and change config, audit prune, evaluation, and vault push |
 
-The MCP and administrative surfaces use separate bearer tokens; possession of
-one does not grant access to the other. A named CLI context administers the
+Agents hold the server token, which never reaches `/admin/v1/*`. The admin
+token passes every tier, so an operator's context needs only that one. A named CLI context administers the
 deployed server only, never remote agent skill directories. See
 [Deployment](deployment.md#http-surfaces) for authentication and examples.
 
