@@ -6,6 +6,8 @@ import {
   buildPromotedCases,
   computeRankingMetrics,
   evalVault,
+  summarizeDegradation,
+  waitForRetrievalReady,
   excludeExistingCases,
   loadEvalCases,
   normalizeQuery,
@@ -251,6 +253,8 @@ describe("local labeled evaluation", () => {
     expect(report.queries).toBe(2);
     expect(report.judged_queries).toBe(1);
     expect(report.unjudged_queries).toBe(1);
+    expect(report.degraded_cases).toBe(0);
+    expect(report.degradation_reasons).toEqual({});
     expect(report.hybrid.recall_at_5).toBe(1);
     expect(report.hybrid.recall_at_10).toBe(1);
     expect(report.hybrid.mrr).toBe(1);
@@ -338,13 +342,62 @@ describe("local labeled evaluation", () => {
       },
     });
 
-    const report = await evalVault([{ query: "why did my container stop", relevant_skill_ids: ["docker-manager"] }]);
+    const report = await evalVault(
+      [{ query: "why did my container stop", relevant_skill_ids: ["docker-manager"] }],
+      { readyTimeoutMs: 0 },
+    );
     expect(report.cases).toBeDefined();
     expect(report.cases![0]!.retrieval).toBe("hybrid");
     expect(report.cases![0]!.degraded_from).toBe("reranked");
     expect(report.hybrid.recall_at_5).toBe(1);
     expect(report.hybrid.mrr).toBe(1);
+    expect(report.degraded_cases).toBe(1);
+    expect(report.degradation_reasons).toEqual({ reranker_unavailable: 1 });
 
     configure({ config, clients: { embed: async (texts) => texts.map(vector) } });
+  });
+});
+
+describe("eval degradation summary and readiness", () => {
+  const base = { relevant_skill_ids: [], latency_ms: 0, recall_settings: { k_lexical: 1, k_vector: 1, k_rerank: 1 }, candidates: [] };
+
+  test("summarizeDegradation counts degraded cases by reason", () => {
+    const summary = summarizeDegradation([
+      { ...base, query: "a", retrieval: "reranked" },
+      { ...base, query: "b", retrieval: "hybrid", degraded_from: "reranked", degradation_reason: "reranker_timeout" },
+      { ...base, query: "c", retrieval: "hybrid", degraded_from: "reranked", degradation_reason: "reranker_timeout" },
+      { ...base, query: "d", retrieval: "lexical", degraded_from: "hybrid", degradation_reason: "embedding_unavailable" },
+    ]);
+    expect(summary).toEqual({
+      degraded_cases: 3,
+      degradation_reasons: { reranker_timeout: 2, embedding_unavailable: 1 },
+    });
+  });
+
+  test("waitForRetrievalReady retries until both endpoints answer", async () => {
+    let embedCalls = 0;
+    let rerankCalls = 0;
+    await waitForRetrievalReady(
+      {
+        embed: async () => {
+          if (++embedCalls < 3) throw new Error("warming up");
+          return [];
+        },
+        rerank: async () => {
+          if (++rerankCalls < 2) throw new Error("warming up");
+          return [];
+        },
+      },
+      { timeoutMs: 2000, intervalMs: 5 },
+    );
+    expect(embedCalls).toBe(3);
+    expect(rerankCalls).toBe(2);
+  });
+
+  test("waitForRetrievalReady gives up at the timeout without throwing, and skips an absent reranker", async () => {
+    await waitForRetrievalReady({ embed: async () => { throw new Error("down"); } }, { timeoutMs: 30, intervalMs: 5 });
+    let embedCalls = 0;
+    await waitForRetrievalReady({ embed: async () => { embedCalls++; return []; } }, { timeoutMs: 1000, intervalMs: 5 });
+    expect(embedCalls).toBe(1);
   });
 });

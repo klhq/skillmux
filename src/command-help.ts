@@ -291,10 +291,13 @@ discarding local edits. --allow-local-source permits local/file:// sources.`,
   eval: `eval: run retrieval evaluation against the holdout set
 
 usage:
-  skillmux eval [--json]
+  skillmux eval [--allow-degraded] [--json]
   skillmux eval promote --since <window> [--from <export.jsonl>] [--out <path>] [--dry-run] [--yes] [--json]
 
 Accepts --context <name> / --server <url> to evaluate a remote deployment.
+Waits for the embedding and reranker endpoints before scoring. When any case
+falls back to a degraded retrieval, the report says so and the command exits 1;
+--allow-degraded keeps exit 0 and still reports the count.
 promote --from reads a file written by "skillmux audit export" instead.`,
 
   doctor: `doctor: check server/environment readiness

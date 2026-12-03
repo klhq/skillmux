@@ -160,6 +160,10 @@ export interface EvalReport {
   queries: number;
   judged_queries: number;
   unjudged_queries: number;
+  /** Cases whose retrieval fell back from the configured pipeline. Their metrics are not comparable to a healthy run. */
+  degraded_cases: number;
+  /** Count of degraded cases per degradation_reason. */
+  degradation_reasons: Record<string, number>;
   lexical: EvalMetrics;
   hybrid: EvalMetrics;
   cases?: EvalCaseResult[];
@@ -240,8 +244,59 @@ export function loadEvalCases(path = join(import.meta.dir, "..", "eval", "querie
   return parseEvalCases(raw);
 }
 
-export async function evalVault(cases = loadEvalCases()): Promise<EvalReport> {
-  const { config } = await getRuntime();
+export function summarizeDegradation(results: EvalCaseResult[]): {
+  degraded_cases: number;
+  degradation_reasons: Record<string, number>;
+} {
+  const degradation_reasons: Record<string, number> = {};
+  let degraded_cases = 0;
+  for (const result of results) {
+    if (!result.degraded_from && !result.degradation_reason) continue;
+    degraded_cases++;
+    const reason = result.degradation_reason ?? "unknown";
+    degradation_reasons[reason] = (degradation_reasons[reason] ?? 0) + 1;
+  }
+  return { degraded_cases, degradation_reasons };
+}
+
+/**
+ * Polls the embedding and reranker endpoints until each answers, or until the timeout.
+ * A reranker that is not configured counts as ready. Never throws: a stage that stays down
+ * shows up as degraded cases in the report instead.
+ */
+export async function waitForRetrievalReady(
+  clients: { embed: (texts: string[]) => Promise<unknown>; rerank?: (query: string, docs: { skill_id: string; text: string }[]) => Promise<unknown> },
+  options: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<void> {
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs! : 30_000;
+  const intervalMs = options.intervalMs ?? 1_000;
+  const deadline = Date.now() + timeoutMs;
+  let embedReady = false;
+  let rerankReady = !clients.rerank;
+  for (;;) {
+    if (!embedReady) {
+      embedReady = await clients.embed(["skillmux eval readiness probe"]).then(() => true, () => false);
+    }
+    if (!rerankReady && clients.rerank) {
+      rerankReady = await clients
+        .rerank("skillmux eval readiness probe", [{ skill_id: "readiness", text: "Routes tasks to relevant skills." }])
+        .then(() => true, () => false);
+    }
+    if ((embedReady && rerankReady) || Date.now() >= deadline) return;
+    await Bun.sleep(intervalMs);
+  }
+}
+
+export async function evalVault(
+  cases = loadEvalCases(),
+  options: { readyTimeoutMs?: number } = {},
+): Promise<EvalReport> {
+  const { config, clients } = await getRuntime();
+  const envTimeout = Number(process.env.SKILLMUX_EVAL_READY_TIMEOUT_MS);
+  await waitForRetrievalReady(clients, {
+    timeoutMs: options.readyTimeoutMs ?? (Number.isFinite(envTimeout) && envTimeout >= 0 ? envTimeout : 30_000),
+  });
+  // Backfill after the endpoint answers, so a warming embedding service cannot leave vectors missing.
   await backfillEmbeddings();
 
   const lexicalRankings: string[][] = [];
@@ -295,6 +350,7 @@ export async function evalVault(cases = loadEvalCases()): Promise<EvalReport> {
     queries: cases.length,
     judged_queries,
     unjudged_queries,
+    ...summarizeDegradation(caseResults),
     lexical: computeRankingMetrics(lexicalRankings, cases),
     hybrid: computeRankingMetrics(hybridRankings, cases),
     cases: caseResults,
