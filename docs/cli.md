@@ -681,7 +681,7 @@ Named CLI contexts (`--context <name>` or `--server <url>`) support the followin
 - `skillmux vault push [--vault <path>] [--dry-run] [--yes]`: packs the local vault and replaces the server's vault with it via `POST /admin/v1/vault`. See [Pushing a vault](#pushing-a-vault-skillmux-vault-push).
 - `skillmux eval`: executes ranking evaluation against the remote server's in-process runtime via `POST /admin/v1/eval`.
 - `skillmux eval promote --since <window>`: fetches promotable candidates from the remote server's audit db via `POST /admin/v1/eval/promote`, dedups against the local fixture file, and writes locally.
-- `skillmux doctor`: inspects remote server status, readiness, deployment runtime, and capabilities without requiring local vault access.
+- `skillmux doctor`: checks the remote server's three route tiers (`/health/ready`, `/status`, `/admin/v1/config`) one at a time, then compares the server's version and retrieval settings with this client's. It needs no local vault. See [Keeping client and server in step](deployment.md#keeping-client-and-server-in-step).
 
 `doctor` prints failing checks first and ends with a one-line tally. The per-key
 `config_source:*` checks collapse into one count by source (`environment`, `toml`,

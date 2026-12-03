@@ -62,6 +62,26 @@ export function openAudit(stateDir: string): Database {
   return db;
 }
 
+/**
+ * When this machine's router last answered a query, from its audit log. Opens the log read-only
+ * and creates nothing, so a machine that never served a query reports null. A log that cannot
+ * be read also reports null: the answer only tunes how loudly `doctor` reports a difference.
+ */
+export function lastResolveAt(stateDir: string): string | null {
+  const path = join(stateDir, "audit.sqlite3");
+  if (!existsSync(path)) return null;
+  let db: Database | undefined;
+  try {
+    db = new Database(path, { readonly: true });
+    const row = db.query("SELECT MAX(ts) AS ts FROM audit").get() as { ts: string | null } | null;
+    return row?.ts ?? null;
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
 // Audit rows used to live in index.sqlite3. Move any that remain there into the
 // audit store, then drop the old table so the index carries no user queries.
 function adoptAuditFromIndex(db: Database, stateDir: string): void {
