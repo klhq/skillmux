@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* **report:** the report splits weak matches by what the agent fetched after each resolve: `no_fit` lists queries after which nothing was fetched, and `ranked_low` lists queries whose fetched skill ranked below first or was not shortlisted. `GET /stats` and `report --json` carry them as `weak_matches`. Queries in the text report's query lists are now JSON-quoted, so a query with a quote or newline stays on one line.
 * **report:** `skillmux report --placement` lists each skill of the local vault under its tier with its shortlist and fetch counts and last use, and flags MCP-only skills fetched often and pinned skills with no routed use. Per-skill stats in `report --json` and `GET /stats` add `fetch_count`, `last_candidate_at` and `last_fetch_at`, and include skills that were fetched without being shortlisted.
 * **report:** a report with no resolves or fetches in the window warns which database, export or server it read, whether that database holds records outside the window, and where routing may run instead. The JSON report adds `source`.
 * **eval:** `skillmux eval --cases <path>` runs a case file other than the bundled one, locally or against a remote context. The report adds `by_split` with metrics for each split, and `--baseline <report.json>` lists the cases whose best relevant rank moved since an earlier `eval --json` run.

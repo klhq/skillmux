@@ -542,6 +542,10 @@ correlated fetches, `report` marks the signal `unavailable` and states the
 uncorrelated fetch count instead of printing a misleading `0.000`. It also
 lists the top queries that returned candidates but received no correlated
 fetch, distinct from the existing top empty-shortlist list.
+It then splits weak matches by what the agent fetched next: queries after
+which nothing was fetched (a skill may be missing) and queries whose fetched
+skill ranked below first or was not shortlisted (its description may be weak).
+See [Use routing data to tune tiers](skill-management.md#use-routing-data-to-tune-tiers).
 
 `report --placement` lists each skill of this machine's vault under its tier,
 with its shortlist and fetch counts and last use, and flags MCP-only skills
