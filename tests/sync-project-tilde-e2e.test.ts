@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { lstatSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanupTempDirs, createRemote, tempDir } from "./git-remote-fixture";
+import { cleanupTempDirs, createRemote, git, tempDir } from "./git-remote-fixture";
 
 const CLI_PATH = join(process.cwd(), "src/cli.ts");
 
@@ -43,5 +43,40 @@ describe("skillmux sync with a ~ project path", () => {
     const pin = join(repo, ".claude", "skills", "demo-skill");
     expect(lstatSync(pin).isSymbolicLink()).toBe(true);
     expect(readlinkSync(pin)).toBe(join(vault, "demo-skill"));
+  });
+
+  test("keeps the pin directory out of git status in a pinned repo", async () => {
+    const remote = createRemote();
+    remote.publish(
+      "skillmux.toml",
+      '[core]\nskills = []\n\n[project.go]\npaths = ["~/code/repo1"]\nskills = ["demo-skill"]\nagents = ["claude-code"]\n',
+    );
+    remote.publish("demo-skill/SKILL.md", "---\nname: demo-skill\ndescription: A demo.\n---\nBody\n");
+
+    const root = tempDir();
+    const home = join(root, "home");
+    const vault = join(root, "vault");
+    const repo = join(home, "code", "repo1");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    const configPath = join(root, "config.toml");
+    writeFileSync(
+      configPath,
+      `vault_path = "${vault}"\nvault_url = "${remote.url}"\nstate_dir = "${join(root, "state")}"\nagents = ["claude-code"]\n`,
+    );
+    const env = {
+      ...process.env,
+      HOME: home,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      SKILLMUX_CONFIG: configPath,
+    };
+
+    const proc = Bun.spawn(["bun", CLI_PATH, "sync", "--yes", "--json"], { env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+
+    expect(exitCode).toBe(0);
+    expect(lstatSync(join(repo, ".claude", "skills", "demo-skill")).isSymbolicLink()).toBe(true);
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    expect(JSON.parse(stdout).data.dirs[0].projects[0].git_ignore).toBe("excluded");
   });
 });
