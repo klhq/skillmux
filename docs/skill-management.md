@@ -319,8 +319,15 @@ weak. The report splits weak matches by what the agent did after each resolve:
   shortlist placed below first, or did not include at all. That skill fits
   the query, so its description is the place to improve.
 
+Each resolve is judged by its first fetch, the same rule the acceptance signal
+uses. Resolves from the last two minutes of the window are left out of
+`nothing fetched`, since their fetch may still be on its way.
+
 The split relies on fetches that carry the `request_id` of their resolve.
-Without any such fetch in the window, the report marks it unavailable.
+Without any such fetch in the window, the report marks it unavailable. A fetch
+without one cannot be matched to its resolve, so when the window has such
+fetches the report notes their number under `nothing fetched`: some of those
+queries may have been served after all.
 
 `--placement` puts the numbers next to each skill's tier. It lists every skill
 in this machine's vault under core, project groups or MCP only, with how often
