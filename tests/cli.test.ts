@@ -2460,7 +2460,9 @@ describe("skillmux report CLI", () => {
       { HOME: home, TEST_REPORT_AUTH_TOKEN: "" },
     );
     expect(unauthed.exitCode).not.toBe(0);
-    expect(unauthed.stderr).toContain('Environment variable "TEST_REPORT_AUTH_TOKEN" for administrative authentication is empty');
+    // The CLI sends no token and lets the server refuse, naming what to set.
+    expect(unauthed.stderr).toContain("(401)");
+    expect(unauthed.stderr).toContain("No token was sent because TEST_REPORT_AUTH_TOKEN is empty");
 
     const authed = await runCliEnv(
       ["report", "--context", "innie", "--since", "30d"],

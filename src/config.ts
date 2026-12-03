@@ -685,6 +685,16 @@ export async function loadConfig(path?: string): Promise<Config> {
         merged.server.rate_limit.requests_per_minute = rpm;
       }
 
+      // A container can turn the admin API on without a config file, like the rest of [server].
+      const adminEnabledStr = process.env.SKILLMUX_HTTP_ADMIN_ENABLED;
+      const adminTokenEnv = process.env.SKILLMUX_HTTP_ADMIN_TOKEN_ENV;
+      // An empty value, such as a compose default of "", is no override, like the rate-limit flags.
+      if (adminEnabledStr || adminTokenEnv) {
+        merged.server.admin ??= { enabled: false, token_env: "SKILLMUX_ADMIN_TOKEN" };
+        if (adminEnabledStr) merged.server.admin.enabled = adminEnabledStr === "true";
+        if (adminTokenEnv) merged.server.admin.token_env = adminTokenEnv;
+      }
+
       const rateLimitTrustProxyStr = getEnv("SKILLMUX_HTTP_RATE_LIMIT_TRUST_PROXY", "HTTP_RATE_LIMIT_TRUST_PROXY");
       if (rateLimitTrustProxyStr) {
         merged.server.rate_limit.trust_proxy = rateLimitTrustProxyStr === "true";

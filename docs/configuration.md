@@ -463,10 +463,11 @@ These safe reason codes are exposed via MCP and recorded in the audit database w
 
 The HTTP server provides separate MCP and administrative surfaces:
 
-| Surface | User | Purpose | CLI required |
+| Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
-| `/mcp` | AI clients | Resolve and fetch skills | No |
-| `/admin/v1/*` (and `GET /stats`) | Operators | Inspect/update config, stats, audit prune, evaluation, and remote diagnostics | Yes, when using named CLI contexts |
+| `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
+| `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
+| `/admin/v1/*` | Operators, through named CLI contexts | Admin token, when `server.admin.enabled` | Inspect and change config, audit prune, evaluation, and vault push |
 
 ```toml
 [server]
@@ -493,10 +494,14 @@ Defaults are loopback-only (`hostname = "127.0.0.1"`) with CORS deny-by-default 
 
 Before exposing HTTP beyond localhost, set `hostname` to a reachable interface, `auth_enabled = true` with a token, and populate `allowed_origins` with the specific origins that need browser access. `rate_limit.trust_proxy` should stay `false` unless a trusted reverse proxy sets `X-Forwarded-For`: it's otherwise a client-controlled, spoofable header, and trusting it defeats per-client rate limiting.
 
-`server.auth_token_env` names the MCP token for AI clients calling `/mcp`.
-`server.admin.token_env` names a distinct administrative token for operators
-calling `/admin/v1/*` when that API is enabled. Do not reuse or imply either
-token authorizes the other surface. Named CLI contexts use the administrative
+`server.auth_token_env` names the server token that AI clients use for `/mcp`,
+and that also opens `/stats` and `/status`. `server.admin.token_env` names a
+distinct admin token for operators calling `/admin/v1/*` when that API is
+enabled. The admin token passes every route, and the server token never passes
+`/admin/v1/*`, so do not give the two the same value: every agent's MCP config
+holds the server token. The variables `SKILLMUX_HTTP_ADMIN_ENABLED` and
+`SKILLMUX_HTTP_ADMIN_TOKEN_ENV` override `server.admin.enabled` and
+`server.admin.token_env`. Named CLI contexts use the admin
 token to inspect or update the deployed server configuration only; they cannot
 install, pin, synchronize, or otherwise manage remote agent skill directories.
 Docker images likewise do not manage host agent directories.

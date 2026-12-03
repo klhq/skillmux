@@ -310,13 +310,14 @@ monitoring, and backups.
 
 The server keeps its two HTTP surfaces separate:
 
-| Surface | User | Purpose | CLI required |
+| Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
-| `/mcp` | AI clients | Resolve and fetch skills | No |
-| `/admin/v1/*` (and `GET /stats`) | Operators | Inspect/update config, stats, audit prune, evaluation, and remote diagnostics | Yes, when using named CLI contexts |
+| `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
+| `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
+| `/admin/v1/*` | Operators, through named CLI contexts | Admin token, when `server.admin.enabled` | Inspect and change config, audit prune, evaluation, and vault push |
 
-Configure separate MCP and administrative bearer tokens; one never grants
-access to the other. Named CLI contexts can administer this deployed server,
+Configure separate server and admin tokens. Agents get the server token, which
+never reaches `/admin/v1/*`; the admin token passes every tier. Named CLI contexts can administer this deployed server,
 but cannot install, pin, synchronize, or otherwise manage skill directories on
 remote agent machines. See [Deployment](deployment.md#http-surfaces).
 

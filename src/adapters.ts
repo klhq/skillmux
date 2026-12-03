@@ -282,13 +282,33 @@ export class RemoteAdapter implements ContextAdapter {
     }
   }
 
+  /** The variable the context reads its token from. The admin token passes every route. */
+  private tokenVariable(): string {
+    return this.tokenEnv || "SKILLMUX_ADMIN_TOKEN";
+  }
+
+  /**
+   * The server decides what each route needs, so a request goes out with the configured
+   * token or with none. Open routes answer either way, and a refusal says which token
+   * was missing.
+   */
   private getAuthHeader(): Record<string, string> {
-    const envVar = this.tokenEnv || "SKILLMUX_ADMIN_TOKEN";
-    const token = process.env[envVar];
-    if (!token) {
-      throw new Error(`Environment variable "${envVar}" for administrative authentication is empty`);
+    const token = process.env[this.tokenVariable()];
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  private refusalHint(path: string, status: number, message: unknown): string {
+    const envVar = this.tokenVariable();
+    if (status === 403) {
+      // 403 also answers a disallowed Origin, so name the admin switch only when that is the cause.
+      return message === "Admin endpoints disabled"
+        ? " The server has the admin API turned off; set server.admin.enabled or SKILLMUX_HTTP_ADMIN_ENABLED=true there."
+        : "";
     }
-    return { Authorization: `Bearer ${token}` };
+    if (process.env[envVar]) return ` The token in ${envVar} was not accepted for this route.`;
+    // Statistics and status take the lower-privilege server token, so do not push the admin one.
+    const needs = path.startsWith("/admin/v1/") ? "the server's admin token" : "the server token or the admin token";
+    return ` No token was sent because ${envVar} is empty; set it to ${needs}.`;
   }
 
   private async fetchJson(path: string, options: RequestInit = {}): Promise<{ status: number; headers: Headers; data: any }> {
@@ -309,7 +329,7 @@ export class RemoteAdapter implements ContextAdapter {
       }
       if (res.status === 401 || res.status === 403) {
         const message = typeof data === "object" && data ? data.message || data.error || data : data;
-        throw new CliError(`Remote server rejected the request (${res.status}): ${message}`, 3);
+        throw new CliError(`Remote server rejected the request (${res.status}): ${String(message).replace(/\.$/, "")}.${this.refusalHint(path, res.status, message)}`, 3);
       }
       return { status: res.status, headers: res.headers, data };
     } catch (err: any) {

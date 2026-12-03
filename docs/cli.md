@@ -637,15 +637,19 @@ the security considerations of enabling it.
 
 The HTTP server has two separate surfaces:
 
-| Surface | User | Purpose | CLI required |
+| Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
-| `/mcp` | AI clients | Resolve and fetch skills | No |
-| `/admin/v1/*` (and `GET /stats`) | Operators | Inspect/update config, stats, audit prune, evaluation, and remote diagnostics | Yes, when using named CLI contexts |
+| `/health`, `/health/live`, `/health/ready`, `/metrics` | Probes and monitoring | None | Liveness, readiness, version, and counters |
+| `/mcp`, `GET /stats`, `GET /status` | AI clients, dashboards, operators | Server token, when `server.auth_enabled` | Resolve and fetch skills, usage statistics, version and retrieval settings |
+| `/admin/v1/*` | Operators, through named CLI contexts | Admin token, when `server.admin.enabled` | Inspect and change config, audit prune, evaluation, and vault push |
 
-The MCP bearer token applies only to `/mcp`. The administrative bearer token
-below applies only to `/admin/v1/*` (and `GET /stats`); neither credential grants access to the
-other surface. Named contexts use the latter to administer the deployed server,
-not any remote agent skill directory.
+The server token opens `/mcp`, `/stats` and `/status` and never `/admin/v1/*`.
+The admin token passes every tier, so a named context holds only the admin
+token and can run every command. A context sends its token when the variable
+it names (`--token-env`, `SKILLMUX_ADMIN_TOKEN` by default) has a value, and
+sends none otherwise; the server decides, and a refusal names the variable to
+set. Named contexts administer the deployed server, not any remote agent skill
+directory.
 
 Remote servers expose administrative control endpoints under `/admin/v1/*` when enabled in configuration:
 
@@ -655,7 +659,7 @@ enabled = true
 token_env = "SKILLMUX_ADMIN_TOKEN"
 ```
 
-Requests require `Authorization: Bearer <token>` where `<token>` matches the environment variable named by `server.admin.token_env`.
+Requests require `Authorization: Bearer <token>` where `<token>` matches the environment variable named by `server.admin.token_env`. `SKILLMUX_HTTP_ADMIN_ENABLED` and `SKILLMUX_HTTP_ADMIN_TOKEN_ENV` set the same two keys from the environment.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|

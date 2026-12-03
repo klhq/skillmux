@@ -546,8 +546,24 @@ export async function startServer(opts?: {
             }
           }
 
-          // Token Auth Check
-          if (serverConfig.auth_enabled) {
+          // Three tiers. The routes above are open. /stats, /status and MCP need the server
+          // token when server.auth_enabled is set. /admin/v1/* needs the admin token. The
+          // admin token passes every tier, so an operator's context needs only that one,
+          // while agents hold the server token and never gain admin rights.
+          const authHeader = req.headers.get("authorization") || "";
+          const presented = authHeader.startsWith("Bearer ")
+            ? authHeader.slice(7)
+            : authHeader;
+          const adminTokenEnv = serverConfig.admin?.token_env || "SKILLMUX_ADMIN_TOKEN";
+          const expectedAdminToken = serverConfig.admin?.enabled
+            ? process.env[adminTokenEnv] || ""
+            : "";
+          const isAdmin =
+            !!presented &&
+            !!expectedAdminToken &&
+            safeTokenEquals(presented, expectedAdminToken);
+
+          if (serverConfig.auth_enabled && !isAdmin && !url.pathname.startsWith("/admin/v1/")) {
             const expectedToken = resolveAuthToken(serverConfig.auth_token_env);
             if (!expectedToken) {
               return new Response(
@@ -555,12 +571,13 @@ export async function startServer(opts?: {
                 { status: 500 },
               );
             }
-            const authHeader = req.headers.get("authorization") || "";
-            const token = authHeader.startsWith("Bearer ")
-              ? authHeader.slice(7)
-              : authHeader;
-            if (!token || !safeTokenEquals(token, expectedToken)) {
-              return new Response("Unauthorized", { status: 401 });
+            if (!presented || !safeTokenEquals(presented, expectedToken)) {
+              return new Response(
+                serverConfig.admin?.enabled
+                  ? "Unauthorized: this route needs the server token (server.auth_token_env) or the admin token"
+                  : "Unauthorized: this route needs the server token (server.auth_token_env)",
+                { status: 401 },
+              );
             }
           }
 
@@ -609,20 +626,13 @@ export async function startServer(opts?: {
               return new Response("Admin endpoints disabled", { status: 403 });
             }
 
-            const adminTokenEnv =
-              serverConfig.admin.token_env || "SKILLMUX_ADMIN_TOKEN";
-            const expectedAdminToken = process.env[adminTokenEnv] || "";
-            const authHeader = req.headers.get("authorization") || "";
-            const token = authHeader.startsWith("Bearer ")
-              ? authHeader.slice(7)
-              : authHeader;
-
-            if (
-              !expectedAdminToken ||
-              !token ||
-              !safeTokenEquals(token, expectedAdminToken)
-            ) {
-              return new Response("Unauthorized", { status: 401 });
+            if (!isAdmin) {
+              return new Response(
+                expectedAdminToken
+                  ? "Unauthorized: this route needs the admin token (server.admin.token_env)"
+                  : "Unauthorized: the server's admin token variable (server.admin.token_env) is empty",
+                { status: 401 },
+              );
             }
 
             const headers = new Headers({ "Content-Type": "application/json" });
