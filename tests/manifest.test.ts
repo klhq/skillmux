@@ -3,6 +3,7 @@ import {
   everyProjectPathMissing,
   loadManifest,
   parseManifest,
+  parseManifestUnchecked,
   pinCore,
   pinProject,
   LEGACY_TARGETS_ERROR,
@@ -860,6 +861,14 @@ describe("requires", () => {
     expect(() => parseManifest(withRequires(">=1.20.4"), { version: "1.20.3" })).toThrow(
       "skillmux.toml requires skillmux >=1.20.4, but this is 1.20.3",
     );
+  });
+
+  test("a prerelease of a satisfying release is accepted", () => {
+    expect(() => parseManifest(withRequires(">=1.20.4"), { version: "1.21.0-rc.1" })).not.toThrow();
+  });
+
+  test("parseManifestUnchecked ignores the version gate, for readers that never act on the manifest", () => {
+    expect(parseManifestUnchecked(withRequires(">=999.0.0")).requires).toBe(">=999.0.0");
   });
 
   test("a manifest without requires runs on any binary", () => {

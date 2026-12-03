@@ -25,6 +25,9 @@ function nameOf(spec: string): string {
 function installDir(root: string, key: string, packages: Record<string, LockEntry>): string {
   const name = nameOf(packages[key]![0]);
   if (key === name) return join(root, "node_modules", name);
+  if (!key.endsWith(`/${name}`) || packages[key.slice(0, -(name.length + 1))] === undefined) {
+    throw new Error(`cannot place ${key}`);
+  }
   const parentKey = key.slice(0, -(name.length + 1));
   return join(installDir(root, parentKey, packages), "node_modules", name);
 }
@@ -49,9 +52,14 @@ export function findMismatches(lockText: string, root: string): DependencyMismat
     const spec = entry[0];
     const expected = spec.slice(spec.lastIndexOf("@") + 1);
     // Only registry packages carry a plain version. File, git and workspace specs do not.
-    if (!/^\d/.test(expected)) continue;
+    if (!/^\d/.test(expected) || spec.includes("@npm:")) continue;
     if (entry[2]?.os !== undefined || entry[2]?.cpu !== undefined) continue;
-    const manifest = join(installDir(root, key, packages), "package.json");
+    let manifest: string;
+    try {
+      manifest = join(installDir(root, key, packages), "package.json");
+    } catch {
+      continue; // A lock entry shaped unlike the ones understood here must not break the whole run.
+    }
     const installed = existsSync(manifest) ? (JSON.parse(readFileSync(manifest, "utf-8")).version as string) : null;
     if (installed === expected) continue;
     if (installed === null && !direct.has(key)) continue;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseManifest } from "./manifest";
+import { parseManifestUnchecked } from "./manifest";
 import { scanExitCode, scanPath, type ScanFinding, type ScanSeverity } from "./scan";
 import { PackError, unpackEntries, type PackEntry, type PackErrorCode, type PackLimits } from "./vault-pack";
 import { decodeUtf8Strict, parseSkillMd, SKILL_ID_PATTERN } from "./vault";
@@ -81,7 +81,7 @@ function checkLayout(entries: PackEntry[]): string[] {
   const manifest = entries.find((e) => e.path === MANIFEST);
   if (manifest) {
     try {
-      parseManifest(decodeUtf8Strict(manifest.bytes));
+      parseManifestUnchecked(decodeUtf8Strict(manifest.bytes));
     } catch (error) {
       throw new VaultPushError("INVALID_PACK", `${MANIFEST} is not valid: ${error instanceof Error ? error.message : error}`);
     }

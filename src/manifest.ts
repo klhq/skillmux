@@ -104,7 +104,9 @@ export function assertVersionRequirement(requires: string | undefined, version: 
   if (requires === undefined) return;
   let satisfied: boolean;
   try {
-    satisfied = Bun.semver.satisfies(version, requires);
+    // A prerelease of 1.21.0 is newer than 1.20.4, but semver ranges rank it below 1.21.0 itself,
+    // so compare the release it is heading for.
+    satisfied = Bun.semver.satisfies(version.replace(/[-+].*$/, ""), requires);
   } catch {
     throw new Error(`skillmux.toml: requires = ${JSON.stringify(requires)} is not a valid version range`);
   }
@@ -147,7 +149,8 @@ export function loadManifest(toml: string, options: { home?: string; version?: s
   return { ...manifest, ...(project ? { project } : {}) } as LoadedManifest;
 }
 
-function parseManifestUnchecked(toml: string): Manifest {
+/** Parses and validates the shape only, without the version gate. For a reader that never acts on the manifest. */
+export function parseManifestUnchecked(toml: string): Manifest {
   const parsed = Bun.TOML.parse(toml) as Record<string, unknown>;
   if ("targets" in parsed) throw new Error(LEGACY_TARGETS_ERROR);
   try {

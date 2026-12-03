@@ -47,6 +47,11 @@ describe("findMismatches", () => {
     expect(findMismatches(lock, root).map((m) => m.name).sort()).toEqual(["@s/b", "a"]);
   });
 
+  test("skips an aliased entry instead of crashing the run", () => {
+    const aliased = `{ "workspaces": { "": {} }, "packages": { "alias": ["alias@npm:real@1.0.0", "", {}, "x"], "x/y": ["z@1.0.0", "", {}, "x"] } }`;
+    expect(findMismatches(aliased, install({}))).toEqual([]);
+  });
+
   test("the message says how to fix it", () => {
     expect(describeMismatches([{ name: "a", expected: "1.2.0", installed: null }])).toContain(
       "bun install --frozen-lockfile",
