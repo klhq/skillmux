@@ -2349,6 +2349,7 @@ describe("skillmux report CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("total=1 empty_shortlist=0");
     expect(result.stdout).toContain("first-skill candidate=1");
+    expect(result.stderr).not.toContain("no requests");
 
     rmSync(dbDir, { recursive: true, force: true });
   });
@@ -2397,9 +2398,36 @@ describe("skillmux report CLI", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("total=0 empty_shortlist=0");
+    expect(result.stderr).toContain(`no requests between`);
+    expect(result.stderr).toContain(`on http://127.0.0.1:${handle.port}`);
+    expect(result.stderr).toContain("stdio MCP server");
 
     await handle.stop();
     rmSync(root, { recursive: true, force: true });
+  });
+
+  test("an empty --db window names the database and its newest request", async () => {
+    const dbDir = mkdtempSync(join(tmpdir(), "skillmux-report-old-db-"));
+    const db = openAudit(dbDir);
+    insertAudit(db, {
+      ts: "2026-01-02T03:04:05.000Z",
+      query: "long ago",
+      retrieval: "lexical",
+      candidates: [],
+      latency_ms: 1,
+    });
+    db.close();
+    const path = join(dbDir, "audit.sqlite3");
+
+    const result = await runCli("report", "--db", path, "--since", "1d", "--json");
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).data.source).toEqual({ kind: "db", path });
+    expect(result.stderr).toContain(`in ${path}.`);
+    expect(result.stderr).toContain("newest request is from 2026-01-02T03:04:05.000Z; widen --since");
+    // The database has records, so it is the right one: no routing advice.
+    expect(result.stderr).not.toContain("audit export");
+
+    rmSync(dbDir, { recursive: true, force: true });
   });
 
   test("report --context fails fast when admin token env var is unset or empty (AC2)", async () => {
@@ -2484,6 +2512,10 @@ describe("skillmux report CLI", () => {
     expect(result.stdout).toContain(
       "requests: total=0 empty_shortlist=0",
     );
+    // An empty local report says which database it read and where routing may run instead.
+    expect(result.stderr).toMatch(/no requests between \S+ and \S+ in \S+audit\.sqlite3\./);
+    expect(result.stderr).toContain("--context <name> or --server <url>");
+    expect(result.stderr).toContain("skillmux audit export");
   });
 
   test("--json wraps the stats report in a schema_version:1 envelope", async () => {
@@ -2976,7 +3008,10 @@ describe("skillmux eval promote CLI (AC17, AC18)", () => {
       const a = JSON.parse(fromDb.stdout).data;
       const b = JSON.parse(fromFile.stdout).data;
       expect(b.total_requests).toBe(1);
-      expect({ ...b, since: undefined, until: undefined }).toEqual({ ...a, since: undefined, until: undefined });
+      expect(a.source).toEqual({ kind: "db", path: join(env.gateway, "state", "audit.sqlite3") });
+      expect(b.source).toEqual({ kind: "export", path: out });
+      const stats = (data: Record<string, unknown>) => ({ ...data, since: undefined, until: undefined, source: undefined });
+      expect(stats(b)).toEqual(stats(a));
 
       const conflict = await runCliEnv(["report", "--from", out, "--db", "x", "--since", "30d"], {
         SKILLMUX_CONFIG: env.hostConfig,

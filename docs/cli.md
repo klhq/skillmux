@@ -543,6 +543,17 @@ uncorrelated fetch count instead of printing a misleading `0.000`. It also
 lists the top queries that returned candidates but received no correlated
 fetch, distinct from the existing top empty-shortlist list.
 
+A report with no requests in the window looks the same as one read from the
+wrong place, so `report` then prints a warning on stderr that names the
+database, export or server it read. For a database it also says whether the
+database holds older requests (widen `--since`), holds none, or did not exist
+before the report ran. When the local database or an empty `--db` file is the
+likely wrong place, it suggests where routing may run instead: a shared server
+(`--context` or `--server`), or a stdio MCP server in a container or on
+another host, whose audit log stays where it runs (`audit export` there, then
+`--from`). The JSON report carries the same answer as `source`: `{ "kind":
+"local" | "db" | "export" | "server", ... }` with the path or the server URL.
+
 `report` also prints a context savings section that compares two setups for
 the same vault. A client that loads every skill natively spends tokens at the
 start of each session on the name and description of every skill that is not
