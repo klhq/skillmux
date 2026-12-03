@@ -479,33 +479,55 @@ export interface SyncProjectTargetsParams {
 }
 
 export interface ProjectPinSyncResult extends SyncTargetResult {
-  group: string;
+  /** Every group whose skills this directory receives, in manifest order. */
+  groups: string[];
+  /** For each skill the directory should hold, the groups that pin it. */
+  sources: Record<string, string[]>;
   path: string;
   pinDir: string;
 }
 
+/**
+ * Syncs each project pin directory once. A path may appear in any number of groups, and its
+ * directory receives the union of their skills. The wanted set is computed per directory
+ * before anything is added or removed: syncing group by group would let each group prune
+ * the links the previous one just made.
+ */
 export function syncProjectTargets(
   params: SyncProjectTargetsParams,
   options: SyncTargetOptions = {},
 ): ProjectPinSyncResult[] {
   const { vaultPath, targetDir, targetName, projectGroups, localVaultPaths = [] } = params;
-  const results: ProjectPinSyncResult[] = [];
+  const wanted = new Map<string, { path: string; groups: string[]; sources: Record<string, string[]> }>();
 
   for (const [group, projectGroup] of Object.entries(projectGroups)) {
     for (const path of projectGroup.paths) {
-      // Paths arrive resolved: loadManifest expanded any leading ~ already.
+      // Paths arrive resolved: loadManifest expanded any leading ~ already. An unexpanded one
+      // would fail existsSync and be skipped without a word, so refuse it.
+      if (path.startsWith("~")) throw new Error(`project path "${path}" was not expanded; load the manifest with loadManifest`);
       if (!existsSync(path)) continue;
       const pinDir = resolveProjectPinDir(targetDir, path);
-      const result = syncTarget(
-        { vaultPath, targetDir: pinDir, targetName, coreSkillIds: projectGroup.skills, localVaultPaths },
-        // Never adoptUnmarked: a pin directory is created only after its own approval.
-        { dryRun: options.dryRun },
-      );
-      results.push({ group, path, pinDir, ...result });
+      const entry = wanted.get(pinDir) ?? { path, groups: [], sources: {} };
+      wanted.set(pinDir, entry);
+      if (!entry.groups.includes(group)) entry.groups.push(group);
+      for (const skill of projectGroup.skills) {
+        const sources = (entry.sources[skill] ??= []);
+        if (!sources.includes(group)) sources.push(group);
+      }
     }
   }
 
-  return results;
+  return [...wanted].map(([pinDir, { path, groups, sources }]) => ({
+    groups,
+    sources,
+    path,
+    pinDir,
+    ...syncTarget(
+      { vaultPath, targetDir: pinDir, targetName, coreSkillIds: Object.keys(sources), localVaultPaths },
+      // Never adoptUnmarked: a pin directory is created only after its own approval.
+      { dryRun: options.dryRun },
+    ),
+  }));
 }
 
 export const HOOK_MARKER = "# managed-by: skillmux sync --install-hook";
@@ -533,7 +555,8 @@ export function installPostMergeHook(vaultPath: string): InstallHookResult {
 export interface TargetDrift {
   target: string;
   targetDir: string;
-  group?: string;
+  /** The project groups feeding this directory; absent for an agent directory. */
+  groups?: string[];
   added: string[];
   removed: string[];
 }
@@ -602,7 +625,7 @@ export function planSyncDrift(params: {
         record({
           target: target.name,
           targetDir: result.pinDir,
-          group: result.group,
+          groups: result.groups,
           added: result.added,
           removed: result.removed,
         });

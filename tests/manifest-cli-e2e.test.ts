@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,14 +17,16 @@ interface Machine {
 }
 
 /** A vault, config and HOME in a temporary directory, with the CLI spawned against them. */
-function machine(manifest: (home: string) => string, options: { repoExists?: boolean } = {}): Machine {
+function machine(manifest: (home: string) => string, options: { repoExists?: boolean; skills?: string[] } = {}): Machine {
   const root = mkdtempSync(join(tmpdir(), "skillmux-manifest-e2e-"));
   roots.push(root);
   const home = join(root, "home");
   const vault = join(root, "vault");
   const repo = join(home, "code", "repo1");
-  mkdirSync(join(vault, "demo-skill"), { recursive: true });
-  writeFileSync(join(vault, "demo-skill", "SKILL.md"), "---\nname: demo-skill\ndescription: A demo.\n---\nBody\n");
+  for (const id of options.skills ?? ["demo-skill"]) {
+    mkdirSync(join(vault, id), { recursive: true });
+    writeFileSync(join(vault, id, "SKILL.md"), `---\nname: ${id}\ndescription: A demo.\n---\nBody\n`);
+  }
   writeFileSync(join(vault, "skillmux.toml"), manifest(home));
   if (options.repoExists !== false) mkdirSync(repo, { recursive: true });
   else mkdirSync(home, { recursive: true });
@@ -109,5 +111,50 @@ describe("requires", () => {
     const m = machine(tildeManifest('requires = ">=1.0.0"\n\n'));
     const result = await m.run(["sync", "--dry-run"]);
     expect(result.exitCode).toBe(0);
+  });
+});
+
+describe("a project path that belongs to several groups", () => {
+  const manifest = () =>
+    [
+      "[core]\nskills = []",
+      '[project.go]\npaths = ["~/code/repo1"]\nskills = ["go-practice"]\nagents = ["claude-code"]',
+      '[project.rust]\npaths = ["~/code/repo1"]\nskills = ["rust-practice"]\nagents = ["claude-code"]',
+    ].join("\n\n") + "\n";
+  const skills = ["go-practice", "rust-practice"];
+
+  test("sync pins the union into one directory and keeps it on the next run", async () => {
+    const m = machine(manifest, { skills });
+    const first = await m.run(["sync", "--yes", "--json"]);
+    expect(first.exitCode).toBe(0);
+    const project = JSON.parse(first.stdout).data.dirs.flatMap((d: { projects?: unknown[] }) => d.projects ?? []);
+    expect(project).toHaveLength(1);
+    expect(project[0]).toMatchObject({
+      groups: ["go", "rust"],
+      sources: { "go-practice": ["go"], "rust-practice": ["rust"] },
+    });
+    for (const id of skills) expect(lstatSync(join(m.repo, ".claude", "skills", id)).isSymbolicLink()).toBe(true);
+
+    const second = await m.run(["sync", "--yes", "--json"]);
+    const again = JSON.parse(second.stdout).data.dirs.flatMap((d: { projects?: unknown[] }) => d.projects ?? []);
+    expect(again[0]).toMatchObject({ added: [], removed: [] });
+  });
+
+  test("sync --dry-run names the group behind each link", async () => {
+    const m = machine(manifest, { skills });
+    const result = await m.run(["sync", "--dry-run"]);
+    expect(result.stdout).toContain("go, rust ->");
+    expect(result.stdout).toContain("go-practice (go)");
+    expect(result.stdout).toContain("rust-practice (rust)");
+  });
+
+  test("doctor reports no drift once synced, and names every group when it has drifted", async () => {
+    const m = machine(manifest, { skills });
+    const drifted = await m.run(["doctor", "--json"]);
+    const detail = (r: { stdout: string }) =>
+      JSON.parse(r.stdout).data.checks.find((c: { name: string }) => c.name === "sync_drift").detail as string;
+    expect(detail(drifted)).toContain("[project.go, project.rust]");
+    await m.run(["sync", "--yes"]);
+    expect(detail(await m.run(["doctor", "--json"]))).toBe("agent directories match the manifest");
   });
 });

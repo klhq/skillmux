@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -525,7 +526,8 @@ describe("syncProjectTargets", () => {
 
     expect(results).toEqual([
       {
-        group: "infra",
+        groups: ["infra"],
+        sources: { "terraform-plans": ["infra"] },
         path: existingPath,
         pinDir: resolveProjectPinDir(targetDir, existingPath),
         added: ["terraform-plans"],
@@ -572,6 +574,121 @@ describe("syncProjectTargets", () => {
       rmSync(vaultPath, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("syncProjectTargets with a path in several groups", () => {
+  function setup() {
+    const vaultPath = tmpDir("skillmux-sync-vault-");
+    for (const id of ["go-practice", "rust-practice", "repo-ops"]) mkdirSync(join(vaultPath, id));
+    const home = tmpDir("skillmux-sync-home-");
+    const repo = join(home, "repo");
+    mkdirSync(repo, { recursive: true });
+    return { vaultPath, home, repo, targetDir: join(home, ".claude", "skills") };
+  }
+
+  function withHome<T>(home: string, run: () => T): T {
+    const originalHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      return run();
+    } finally {
+      process.env.HOME = originalHome;
+    }
+  }
+
+  test("the pin directory receives the union of every group's skills, and none prunes another's", () => {
+    const { vaultPath, home, repo, targetDir } = setup();
+    try {
+      withHome(home, () => {
+        const params = {
+          vaultPath,
+          targetDir,
+          targetName: "claude",
+          projectGroups: {
+            go: { paths: [repo], skills: ["go-practice"] },
+            rust: { paths: [repo], skills: ["rust-practice"] },
+            repo: { paths: [repo], skills: ["repo-ops"] },
+          },
+        };
+        const first = syncProjectTargets(params);
+        expect(first).toHaveLength(1);
+        expect(first[0]!.groups).toEqual(["go", "rust", "repo"]);
+        expect(first[0]!.sources).toEqual({
+          "go-practice": ["go"],
+          "rust-practice": ["rust"],
+          "repo-ops": ["repo"],
+        });
+        expect(
+          readdirSync(join(repo, ".claude", "skills")).filter((name) => name !== ".skillmux").sort(),
+        ).toEqual(["go-practice", "repo-ops", "rust-practice"]);
+
+        // A second sync changes nothing: the groups no longer fight over the directory.
+        const second = syncProjectTargets(params);
+        expect(second[0]!.added).toEqual([]);
+        expect(second[0]!.removed).toEqual([]);
+      });
+    } finally {
+      rmSync(vaultPath, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a skill two groups both pin is linked once and credited to both", () => {
+    const { vaultPath, home, repo, targetDir } = setup();
+    try {
+      const [result] = withHome(home, () =>
+        syncProjectTargets({
+          vaultPath,
+          targetDir,
+          targetName: "claude",
+          projectGroups: {
+            go: { paths: [repo], skills: ["go-practice"] },
+            rust: { paths: [repo], skills: ["go-practice", "rust-practice"] },
+          },
+        }),
+      );
+      expect(result!.sources["go-practice"]).toEqual(["go", "rust"]);
+      expect([...result!.added].sort()).toEqual(["go-practice", "rust-practice"]);
+    } finally {
+      rmSync(vaultPath, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("removing a skill from one group removes only that group's link", () => {
+    const { vaultPath, home, repo, targetDir } = setup();
+    try {
+      withHome(home, () => {
+        const both = {
+          go: { paths: [repo], skills: ["go-practice"] },
+          rust: { paths: [repo], skills: ["rust-practice"] },
+        };
+        syncProjectTargets({ vaultPath, targetDir, targetName: "claude", projectGroups: both });
+        const [result] = syncProjectTargets({
+          vaultPath,
+          targetDir,
+          targetName: "claude",
+          projectGroups: { ...both, rust: { paths: [repo], skills: [] } },
+        });
+        expect(result!.removed).toEqual(["rust-practice"]);
+        expect(result!.added).toEqual([]);
+      });
+    } finally {
+      rmSync(vaultPath, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a leading ~ instead of skipping it without a word", () => {
+    expect(() =>
+      syncProjectTargets({
+        vaultPath: "/v",
+        targetDir: join(homedir(), ".claude", "skills"),
+        targetName: "claude",
+        projectGroups: { go: { paths: ["~/code/repo1"], skills: [] } },
+      }),
+    ).toThrow("was not expanded");
   });
 });
 
@@ -875,7 +992,7 @@ describe("planSyncDrift", () => {
     });
 
     expect(report.drifted).toHaveLength(1);
-    expect(report.drifted[0]!.group).toBe("fpbs");
+    expect(report.drifted[0]!.groups).toEqual(["fpbs"]);
     expect(report.drifted[0]!.added).toEqual(["langgraph-cli"]);
 
     rmSync(join(homedir(), ".skillmux-drift-test"), { recursive: true, force: true });

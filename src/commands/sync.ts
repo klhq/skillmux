@@ -87,7 +87,12 @@ interface SyncDirSummary {
   renamed_from?: string;
   adopted?: boolean;
   projects?: {
+    /** The first group feeding the directory. Kept for consumers that predate multi-group paths. */
     group: string;
+    /** Every group feeding the directory; a path may belong to several. */
+    groups: string[];
+    /** For each skill the directory holds, the groups that pin it. */
+    sources?: Record<string, string[]>;
     pin_dir: string;
     status: "synced" | "skipped_not_approved";
     /** Whether git ignores the pin directory; absent when the group was not approved. */
@@ -193,26 +198,34 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     const groupNames = Object.keys(surface.projectGroups);
     if (groupNames.length > 0) {
       const projectGroups: Record<string, ProjectGroupInput> = {};
-      const unapproved: { group: string; pinDir: string }[] = [];
+      const unapproved: { groups: string[]; pinDir: string }[] = [];
+      // A path in several groups is one directory, so ask about it once, naming every group.
+      const dirGroups = new Map<string, string[]>();
       for (const groupName of groupNames) {
-        const group = surface.projectGroups[groupName]!;
-        const approvedPaths: string[] = [];
-        for (const path of group.paths) {
+        for (const path of surface.projectGroups[groupName]!.paths) {
           // Mirror syncProjectTargets' own `if (!existsSync(path)) continue` so we
           // never prompt for a project path it would silently skip anyway.
           if (!existsSync(path)) continue;
           const pinDir = resolveProjectPinDir(surface.dir, path);
-          if (dryRun || existsSync(pinDir)) {
-            approvedPaths.push(path);
-            continue;
-          }
-          if (await confirmNewProjectDir(`${groupName} -> ${pinDir}`, pinDir, yes, log)) {
-            approvedPaths.push(path);
-          } else {
-            unapproved.push({ group: groupName, pinDir });
-          }
+          const groups = dirGroups.get(pinDir) ?? [];
+          if (!groups.includes(groupName)) groups.push(groupName);
+          dirGroups.set(pinDir, groups);
         }
-        projectGroups[groupName] = { paths: approvedPaths, skills: group.skills };
+      }
+      const approvedDirs = new Set<string>();
+      for (const [pinDir, groups] of dirGroups) {
+        if (dryRun || existsSync(pinDir) || (await confirmNewProjectDir(`${groups.join(", ")} -> ${pinDir}`, pinDir, yes, log))) {
+          approvedDirs.add(pinDir);
+        } else {
+          unapproved.push({ groups, pinDir });
+        }
+      }
+      for (const groupName of groupNames) {
+        const group = surface.projectGroups[groupName]!;
+        projectGroups[groupName] = {
+          paths: group.paths.filter((path) => existsSync(path) && approvedDirs.has(resolveProjectPinDir(surface.dir, path))),
+          skills: group.skills,
+        };
       }
       const projectResults = syncProjectTargets(
         { vaultPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
@@ -232,7 +245,9 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       }
       summary.projects = [
         ...projectResults.map((projectResult) => ({
-          group: projectResult.group,
+          group: projectResult.groups[0]!,
+          groups: projectResult.groups,
+          sources: projectResult.sources,
           pin_dir: projectResult.pinDir,
           status: "synced" as const,
           git_ignore: ignoreStatuses.get(projectResult.pinDir)!,
@@ -240,8 +255,9 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
           removed: projectResult.removed,
           skipped: projectResult.skipped,
         })),
-        ...unapproved.map(({ group, pinDir }) => ({
-          group,
+        ...unapproved.map(({ groups, pinDir }) => ({
+          group: groups[0]!,
+          groups,
           pin_dir: pinDir,
           status: "skipped_not_approved" as const,
           added: [],
@@ -251,8 +267,14 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       ];
       for (const projectResult of projectResults) {
         log(
-          `  ${projectResult.group} -> ${projectResult.pinDir}: +${projectResult.added.length} -${projectResult.removed.length}${suffix}`,
+          `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: +${projectResult.added.length} -${projectResult.removed.length}${suffix}`,
         );
+        // Several groups can feed one directory, so say which one asked for each link.
+        if (projectResult.groups.length > 1) {
+          for (const skill of Object.keys(projectResult.sources)) {
+            log(`    ${skill} (${projectResult.sources[skill]?.join(", ")})`);
+          }
+        }
         if (projectResult.skipped.length > 0) {
           warnLine(
             `refused to sync ${projectResult.skipped.join(", ")} — skill directory contains a symlink`,
