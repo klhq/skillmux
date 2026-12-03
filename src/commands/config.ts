@@ -1,6 +1,7 @@
 import { unknownOptionError, usageError } from "../arg-errors";
 import { expandHome, migrateLegacyPaths, resolveConfigPath } from "../config";
 import { type ContextAdapter } from "../adapters";
+import { computeConfigHash } from "../config-service";
 import { type ResolvedContext } from "../context";
 import { applyConfigInit, planConfigInit, type ConfigInitPlan } from "../setup";
 import { dryRunTag, emitSuccess, green, isInteractive, red, renderContextBanner, unknownSubcommandError } from "../output";
@@ -135,7 +136,8 @@ export async function handleConfigCommand(
       renderContextBanner(ctx.context);
       if (withSources) {
         const policy =
-          data.effective.config?.environment_overrides === false
+          // Sources describe the config file, so the policy has to come from the file too.
+          (data.desired ?? data.effective).config?.environment_overrides === false
             ? "strict (TOML authoritative)"
             : "permissive (environment overrides enabled)";
         console.log(`Policy: ${policy}`);
@@ -146,6 +148,20 @@ export async function handleConfigCommand(
         console.log("\nEffective Configuration:");
       }
       console.log(JSON.stringify(data.effective, null, 2));
+      // A server shows what it runs. Say so when its config file has moved on, since that
+      // file is what `config set` edits and what --sources describes. --json readers get
+      // `desired` and `effective` both. stderr keeps the printed config clean for a pipe.
+      if (data.desired_error) {
+        console.error(
+          `note: the server could not read its config file (${data.desired_error}); ` +
+            "it keeps running the configuration shown",
+        );
+      } else if (data.desired && computeConfigHash(data.desired) !== computeConfigHash(data.effective)) {
+        console.error(
+          "note: the server's config file differs from the configuration it is running; " +
+            "run `skillmux config status` for a reload error or keys that wait for a restart",
+        );
+      }
     });
     return;
   }
@@ -215,6 +231,10 @@ export async function handleConfigCommand(
       console.log(`image variant: ${res.image_variant ?? "none"}`);
       console.log(`active revision: ${res.active_revision}`);
       console.log(`readiness: ${res.readiness.status}`);
+      if (res.last_reload_error) console.log(`last reload error: ${res.last_reload_error}`);
+      if (res.restart_required_keys.length > 0) {
+        console.log(`restart required for: ${res.restart_required_keys.join(", ")}`);
+      }
     });
     return;
   }

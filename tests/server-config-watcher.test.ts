@@ -186,6 +186,109 @@ describe("server config watcher lifecycle", () => {
     expect(handle.reloadStatus().last_successful_reload_at).toBeNull();
   });
 
+  test("reports the running config as effective, and the file as desired, while a change waits for a restart", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillmux-server-running-config-"));
+    dirs.push(root);
+    mkdirSync(join(root, "vault"), { recursive: true });
+    const configPath = join(root, "config.toml");
+    writeToml(configPath, configToml(root, 20));
+    process.env[ADMIN_TOKEN_ENV] = "test-admin-token";
+    handle = await startServer({
+      transport: "http",
+      port: 0,
+      config: configFor(root),
+      configPath,
+      clients: { embed: async (texts) => texts.map(() => Float32Array.from([1, 0, 0])) },
+    });
+
+    // The embedding model needs a restart, so the watcher holds back the whole change,
+    // k_lexical included. None of it may show up as running.
+    writeToml(configPath, configToml(root, 10).replace('model = "Xenova/gte-small"', 'model = "Xenova/other"'));
+    await waitFor(() => handle!.reloadStatus().restart_required_keys.length > 0);
+
+    const base = `http://127.0.0.1:${handle.port}`;
+    const admin = await (await fetch(`${base}/admin/v1/config`, { headers: { Authorization: "Bearer test-admin-token" } })).json();
+    expect(admin.desired.inference.embedding.model).toBe("Xenova/other");
+    expect(admin.effective.inference.embedding.model).toBe("Xenova/gte-small");
+    expect(admin.desired.recall.k_lexical).toBe(10);
+    expect(admin.effective.recall.k_lexical).toBe(20);
+    expect(admin.status.retrieval_settings["inference.embedding.model"]).toBe("Xenova/gte-small");
+    expect(admin.status.active_revision).toBe(admin.active_revision);
+    expect(admin.runtime.desired_source_hash).not.toBe(admin.runtime.active_revision);
+
+    const status = await (await fetch(`${base}/status`)).json();
+    expect(status.retrieval_settings).toMatchObject({
+      "recall.k_lexical": 20,
+      "inference.embedding.model": "Xenova/gte-small",
+    });
+  });
+
+  test("still reports the running config when the config file cannot be read", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillmux-server-broken-file-"));
+    dirs.push(root);
+    mkdirSync(join(root, "vault"), { recursive: true });
+    const configPath = join(root, "config.toml");
+    writeToml(configPath, configToml(root, 20));
+    process.env[ADMIN_TOKEN_ENV] = "test-admin-token";
+    handle = await startServer({
+      transport: "http",
+      port: 0,
+      config: configFor(root),
+      configPath,
+      clients: { embed: async (texts) => texts.map(() => Float32Array.from([1, 0, 0])) },
+    });
+
+    writeToml(configPath, "this is [not valid toml = {{{");
+    await waitFor(() => handle!.reloadStatus().last_reload_error !== null);
+
+    const response = await fetch(`http://127.0.0.1:${handle.port}/admin/v1/config`, {
+      headers: { Authorization: "Bearer test-admin-token" },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("ETag")).toBeNull();
+    const data = await response.json();
+    expect(data.desired).toBeNull();
+    expect(data.desired_error).toBeString();
+    expect(data.effective.recall.k_lexical).toBe(20);
+    expect(data.status.retrieval_settings["recall.k_lexical"]).toBe(20);
+  });
+
+  test("a PATCH edits the config file the server watches, not SKILLMUX_CONFIG", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillmux-server-patch-path-"));
+    dirs.push(root);
+    mkdirSync(join(root, "vault"), { recursive: true });
+    const configPath = join(root, "config.toml");
+    const decoyPath = join(root, "decoy.toml");
+    writeToml(configPath, configToml(root, 20));
+    writeToml(decoyPath, configToml(root, 20));
+    const previous = process.env.SKILLMUX_CONFIG;
+    process.env.SKILLMUX_CONFIG = decoyPath;
+    process.env[ADMIN_TOKEN_ENV] = "test-admin-token";
+    try {
+      handle = await startServer({
+        transport: "http",
+        port: 0,
+        config: configFor(root),
+        configPath,
+        clients: { embed: async (texts) => texts.map(() => Float32Array.from([1, 0, 0])) },
+      });
+      const base = `http://127.0.0.1:${handle.port}/admin/v1/config`;
+      const auth = { Authorization: "Bearer test-admin-token" };
+      const etag = (await fetch(base, { headers: auth })).headers.get("ETag")!;
+      const patch = await fetch(base, {
+        method: "PATCH",
+        headers: { ...auth, "Content-Type": "application/json", "If-Match": etag },
+        body: JSON.stringify({ changes: { "recall.k_lexical": 33 } }),
+      });
+      expect(patch.status).toBe(200);
+      expect(await Bun.file(configPath).text()).toContain("k_lexical = 33");
+      expect(await Bun.file(decoyPath).text()).not.toContain("k_lexical = 33");
+    } finally {
+      if (previous === undefined) delete process.env.SKILLMUX_CONFIG;
+      else process.env.SKILLMUX_CONFIG = previous;
+    }
+  });
+
   test("stops the watcher during server shutdown", async () => {
     const root = mkdtempSync(join(tmpdir(), "skillmux-server-config-"));
     dirs.push(root);

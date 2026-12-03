@@ -200,7 +200,7 @@ skillmux serve --transport stdio --management-port 4317
 ```
 
 The port serves everything the HTTP transport serves except the MCP endpoint:
-`/health`, `/health/ready`, `/metrics`, `/stats` and, when
+`/health`, `/health/ready`, `/metrics`, `/stats`, `/status` and, when
 `server.admin.enabled` is set, `/admin/v1/*`. It follows the same `[server]`
 settings as the HTTP transport: the bind address, `auth_enabled`, the rate
 limit and the admin token. It binds `127.0.0.1` unless `server.hostname` says
@@ -380,12 +380,29 @@ The HTTP server provides:
 | `GET /health` | Compatibility alias for liveness |
 | `GET /metrics` | Prometheus text exposition |
 | `GET /stats` | Aggregated routing statistics for `skillmux report` |
+| `GET /status` | Version, deployment, readiness and the retrieval settings the server runs |
 | `POST /mcp` | Streamable HTTP MCP transport, stateless (`GET` and `DELETE` return 405) |
 | `/admin/v1/*` | Administrative configuration API (when enabled) |
 
 The Docker health check calls `/health/ready`.
 
 `GET /stats` returns JSON aggregated from audit rows over a query window (using `?since=`, defaulting to 24 hours). The response contains `since`, `until`, `total_requests`, `empty_shortlist_count`, `empty_shortlist_rate`, `retrieval_totals` (counts for `exact`, `reranked`, `hybrid`, and `lexical`), `degraded_count`, `average_latency_ms`, per-skill candidate counts in `skills` (`skill_id`, `candidate_count`), `top_empty_shortlist_queries` (`query`, `count`), an `acceptance` signal derived from fetches correlated to their resolve (`acceptance_rate`, `observed_mrr`, `top1_acceptance_rate`, `accepted_count`, `resolves_with_candidates`, and `uncorrelated_fetch_count`, or `available: false` with just the uncorrelated count when a window has no correlated fetches), and `top_unused_shortlist_queries` (`query`, `count`) for queries that returned candidates but received no correlated fetch, plus a `context_savings` block of estimated token counts (see [the report docs](cli.md#observability-and-evaluation-skillmux-report-audit-eval)). See [Managing skills](skill-management.md#use-routing-data-to-tune-tiers) for using these statistics to tune delivery tiers.
+
+`GET /status` describes the configuration the process runs, which can lag the
+config file after a failed reload or while a changed key waits for a restart.
+It returns `version`, `deployment` (`runtime` and `image_variant`), the
+`readiness` snapshot, `active_revision` (a hash of the running configuration)
+and `retrieval_settings`: `inference.mode`, `output.top_k`, `output.max_top_k`,
+`recall.k_lexical`, `recall.k_vector`, `recall.k_rerank` and the embedding and
+reranker model names. Apart from the readiness `error` message, which
+`/health/ready` serves without a token, it carries no paths, endpoints or
+tokens.
+`GET /admin/v1/config` embeds the same object as `status`, reports the running
+configuration as `effective` and the config file as `desired`. A `PATCH` edits
+the file, so its `ETag` follows `desired`. When the file cannot be read, for
+example after an edit that failed to reload, `desired` is `null`,
+`desired_error` says why, there is no `ETag`, and `effective` still shows the
+configuration in use.
 
 Prometheus metrics cover request totals, resolve latency histograms, errors,
 rate-limit rejections, degraded retrieval totals by stage and reason, readiness
@@ -419,7 +436,7 @@ export` when it does not. See
 [Reading audit data from a stdio deployment](#reading-audit-data-from-a-stdio-deployment).
 
 Health and metrics do not require bearer authentication, but
-`/stats` does when server authentication is enabled. CORS still applies to
+`/stats` and `/status` do when server authentication is enabled. CORS still applies to
 browser requests.
 
 ## Remote administration

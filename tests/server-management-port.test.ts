@@ -88,6 +88,7 @@ describe("startServer --management-port (stdio + management listener)", () => {
       expect((await fetch(`${base}/admin/v1/config`, { ...admin, method: "PATCH", body: "{}" })).status).toBe(404);
       expect((await fetch(`${base}/metrics`)).status).toBe(404);
       expect((await fetch(`${base}/health/ready`)).status).toBe(404);
+      expect((await fetch(`${base}/status`)).status).toBe(404);
     } finally {
       await handle.stop();
       delete process.env.TEST_MANAGEMENT_ADMIN_TOKEN;
@@ -228,6 +229,10 @@ describe("startServer --management-port (stdio + management listener)", () => {
       expect(metrics.status).toBe(200);
       expect(await metrics.text()).toContain("skill_router_deployment_info");
 
+      const status = await fetch(`${base}/status`);
+      expect(status.status).toBe(200);
+      expect((await status.json()).retrieval_settings["output.top_k"]).toBe(10);
+
       expect((await fetch(`${base}/admin/v1/config`)).status).toBe(401);
       const admin = await fetch(`${base}/admin/v1/config`, { headers: { Authorization: "Bearer adm1n" } });
       expect(admin.status).toBe(200);
@@ -288,6 +293,11 @@ describe("startServer --management-port (stdio + management listener)", () => {
         headers: { Authorization: "Bearer s3cret" },
       });
       expect(authed.status).toBe(200);
+
+      // /status sits in the same tier as /stats.
+      const statusUrl = `http://127.0.0.1:${handle.managementPort}/status`;
+      expect((await fetch(statusUrl)).status).toBe(401);
+      expect((await fetch(statusUrl, { headers: { Authorization: "Bearer s3cret" } })).status).toBe(200);
 
       const health = await fetch(`http://127.0.0.1:${handle.managementPort}/health`);
       expect(health.status).toBe(200);

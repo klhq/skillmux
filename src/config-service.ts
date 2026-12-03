@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG_PATH, expandHome, loadConfig } from "./config";
 import { resolveEmbeddingPooling, resolveEmbeddingPrefixes } from "./embedding-format";
 import { describeDeployment } from "./deployment";
 import { isGitUrl } from "./git-url";
+import type { ReadinessSnapshot } from "./readiness";
 import type { Config } from "./types";
 import { stringifyToml } from "./toml-writer";
 
@@ -21,7 +22,7 @@ export interface SetConfigResult {
   resulting_revision: string;
   persistence: "persisted" | "not_persisted" | "failed";
   application: "activated" | "restart_required" | "failed";
-  readiness: { status: "ready" | "degraded" | "not_ready" | "stopping"; capability: string };
+  readiness: Pick<ReadinessSnapshot, "status" | "retrieval">;
   restart_required_keys: string[];
 }
 
@@ -33,7 +34,8 @@ export interface ConfigStatusResponse {
   active_source_hash: string;
   last_successful_reload_at: string | null;
   last_reload_error: string | null;
-  readiness: { status: "ready" | "degraded" | "not_ready" | "stopping"; capability: string };
+  /** A server sends its whole readiness snapshot. Only these two fields are read. */
+  readiness: Pick<ReadinessSnapshot, "status" | "retrieval">;
   restart_required_keys: string[];
   runtime: "running" | "not_running";
   version: string;
@@ -414,7 +416,7 @@ export async function setDottedKey(
     resulting_revision: resultingRevision,
     persistence,
     application,
-    readiness: { status: "ready", capability: "hybrid" },
+    readiness: { status: "ready", retrieval: "hybrid" },
     restart_required_keys: isRestartRequired ? [key] : [],
   };
 }
@@ -433,7 +435,7 @@ export async function getLocalConfigStatus(configPath?: string): Promise<ConfigS
     active_source_hash: hash,
     last_successful_reload_at: new Date().toISOString(),
     last_reload_error: null,
-    readiness: { status: "ready", capability: "hybrid" },
+    readiness: { status: "ready", retrieval: "hybrid" },
     restart_required_keys: [],
     runtime: "not_running",
     version: deployment.version,

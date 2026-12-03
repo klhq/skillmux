@@ -17,6 +17,7 @@ import {
 import type { ResolvedContext } from "./context";
 import { PACK_CONTENT_TYPE } from "./vault-pack";
 import type { ScanFinding } from "./scan";
+import type { ServerStatus } from "./server-status";
 import type { Clients, Config } from "./types";
 import { getStatsWithSavings } from "./context-savings";
 import { parseSince, type StatsResponse } from "./stats";
@@ -54,14 +55,28 @@ export interface AuditPruneResult extends PruneResult {
  */
 export interface ContextAdapter {
   getCapabilities(): Promise<Capabilities>;
-  getConfigShow(): Promise<{ effective: Config; sources: Record<string, string>; active_revision: string }>;
+  /**
+   * `effective` is the configuration in use. A server also sends `desired`, its config file,
+   * which `sources` describes and which can be ahead of `effective` until a reload or restart.
+   */
+  getConfigShow(): Promise<{
+    effective: Config;
+    desired?: Config | null;
+    /** Why a server could not read its config file. `desired` is null then. */
+    desired_error?: string | null;
+    sources: Record<string, string>;
+    active_revision: string;
+  }>;
   getConfigGet(key: string): Promise<unknown>;
   configValidate(): Promise<{ valid: boolean; readiness: unknown }>;
   configDiff(): Promise<{ diff: Record<string, { prior: unknown; resulting: unknown }> }>;
   configSet(key: string, rawValStr: string, opts?: { dryRun?: boolean }): Promise<SetConfigResult>;
   configStatus(): Promise<ConfigStatusResponse>;
-  /** Status and effective config from one read, so a reload between two requests cannot mix revisions. */
-  configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config }>;
+  /**
+   * Status and effective config from one read, so a reload between two requests cannot mix
+   * revisions. `server` is absent from a local context and from a server older than /status.
+   */
+  configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config; server?: ServerStatus }>;
   getStats(since: string): Promise<StatsResponse>;
   auditPrune(opts?: AuditPruneOptions): Promise<AuditPruneResult>;
   auditCount(older_than?: string): Promise<AuditPruneResult>;
@@ -125,7 +140,7 @@ export class LocalAdapter implements ContextAdapter {
 
   async configValidate(): Promise<{ valid: boolean; readiness: unknown }> {
     const { effective } = await getEffectiveConfig(this.configPath);
-    return { valid: !!effective, readiness: { status: "ready", capability: "hybrid" } };
+    return { valid: !!effective, readiness: { status: "ready", retrieval: "hybrid" } };
   }
 
   async configDiff(): Promise<{ diff: Record<string, { prior: unknown; resulting: unknown }> }> {
@@ -311,7 +326,13 @@ export class RemoteAdapter implements ContextAdapter {
     return data as Capabilities;
   }
 
-  async getConfigShow(): Promise<{ effective: Config; sources: Record<string, string>; active_revision: string }> {
+  async getConfigShow(): Promise<{
+    effective: Config;
+    desired?: Config | null;
+    desired_error?: string | null;
+    sources: Record<string, string>;
+    active_revision: string;
+  }> {
     const { status, data } = await this.fetchJson("/admin/v1/config");
     if (status !== 200) {
       throw new Error(`Remote config fetch failed (${status}): ${typeof data === "object" ? data.message || data.error : data}`);
@@ -331,11 +352,12 @@ export class RemoteAdapter implements ContextAdapter {
   }
 
   async configDiff(): Promise<{ diff: Record<string, { prior: unknown; resulting: unknown }> }> {
-    const { effective, sources } = await this.getConfigShow();
+    // sources describe the config file, so read the values from the file's config too.
+    const { effective, desired, sources } = await this.getConfigShow();
     const diff: Record<string, { prior: unknown; resulting: unknown }> = {};
     for (const [k, src] of Object.entries(sources)) {
       if (src !== "default") {
-        diff[k] = { prior: "default", resulting: getNestedValue(effective as any, k) };
+        diff[k] = { prior: "default", resulting: getNestedValue((desired ?? effective) as any, k) };
       }
     }
     return { diff };
@@ -355,7 +377,9 @@ export class RemoteAdapter implements ContextAdapter {
     const etag = showHeaders.get("etag") || `"${showData.active_revision}"`;
 
     if (opts?.dryRun) {
-      const priorVal = getNestedValue(showData.effective, key);
+      // A PATCH edits the config file, so the prior value is the file's. An older server
+      // sends no desired config, and there effective was the file's anyway.
+      const priorVal = getNestedValue(showData.desired ?? showData.effective, key);
       return {
         ok: true,
         key,
@@ -366,7 +390,7 @@ export class RemoteAdapter implements ContextAdapter {
         resulting_revision: showData.active_revision,
         persistence: "not_persisted",
         application: "activated",
-        readiness: { status: "ready", capability: "hybrid" },
+        readiness: { status: "ready", retrieval: "hybrid" },
         restart_required_keys: [],
       };
     }
@@ -404,12 +428,12 @@ export class RemoteAdapter implements ContextAdapter {
     return data.runtime;
   }
 
-  async configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config }> {
+  async configSnapshot(): Promise<{ status: ConfigStatusResponse; effective: Config; server?: ServerStatus }> {
     const { status, data } = await this.fetchJson("/admin/v1/config");
     if (status !== 200) {
       throw new Error(`Remote status fetch failed (${status}): ${data?.message || data}`);
     }
-    return { status: data.runtime, effective: data.effective };
+    return { status: data.runtime, effective: data.effective, server: data.status };
   }
 
   async getStats(since: string): Promise<StatsResponse> {
