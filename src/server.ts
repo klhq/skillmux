@@ -9,6 +9,7 @@ import { expandHome, isLoopbackBindHost, loadConfig, parsePullInterval, resolveC
 import { describeDeployment } from "./deployment";
 import { ConfigWatcher, type ReloadStatus } from "./config-watcher";
 import { RuntimeSnapshotManager } from "./snapshot";
+import { buildServerStatus } from "./server-status";
 import {
   backfillEmbeddings,
   configure,
@@ -33,7 +34,6 @@ import { redactedErrorLog } from "./logger";
 import type { Clients, Config } from "./types";
 import {
   computeHash,
-  computeConfigHash,
   getEffectiveConfig,
   getLocalConfigStatus,
   setDottedKey,
@@ -286,6 +286,15 @@ export async function startServer(opts?: {
     last_successful_reload_at: null,
     last_reload_error: null,
     restart_required_keys: [],
+  };
+  /** The configuration the process runs now. A hot reload replaces it; the config file can be ahead of it. */
+  const runningConfig = (): Config => {
+    const handle = snapshots.acquire();
+    try {
+      return handle.snapshot.config;
+    } finally {
+      handle.release();
+    }
   };
   configure({ config, clients: initialClients });
   metricsRegistry.setDeployment(describeDeployment(config));
@@ -580,6 +589,20 @@ export async function startServer(opts?: {
             });
           }
 
+          // GET /status shares the /stats tier: it names the version and retrieval settings,
+          // which an agent holding the ordinary token may read, but nothing an admin guards.
+          if (req.method === "GET" && url.pathname === "/status") {
+            const headers = new Headers({ "Content-Type": "application/json" });
+            if (allowOriginHeader)
+              headers.set("Access-Control-Allow-Origin", allowOriginHeader);
+            for (const [key, value] of Object.entries(rateLimitResult.headers))
+              headers.set(key, value);
+            return new Response(JSON.stringify(buildServerStatus(runningConfig(), readinessState.get())), {
+              status: 200,
+              headers,
+            });
+          }
+
           // Admin HTTP API (/admin/v1/*)
           if (url.pathname.startsWith("/admin/v1/")) {
             if (!serverConfig.admin?.enabled) {
@@ -627,33 +650,47 @@ export async function startServer(opts?: {
             }
 
             if (req.method === "GET" && url.pathname === "/admin/v1/config") {
-              const { effective, sources } = await getEffectiveConfig(configPath);
-              const deployment = describeDeployment(config);
-              const desiredHash = computeHash(effective);
-              const snapshot = snapshots.acquire();
-              const activeRevision = computeConfigHash(snapshot.snapshot.config);
-              snapshot.release();
-              const status =
+              // desired is the config file, which a PATCH edits and the ETag guards.
+              // effective is what the process runs: a failed reload or a key that waits
+              // for a restart leaves the two apart, and a reader must see the difference.
+              // The file can be the very thing that failed to reload. Then the running config
+              // is still worth reporting, beside the reason the file was refused.
+              let desired: Config | null = null;
+              let desiredError: string | null = null;
+              let sources: Record<string, string> = {};
+              try {
+                ({ effective: desired, sources } = await getEffectiveConfig(configPath));
+              } catch (error) {
+                desiredError = redact(error instanceof Error ? error.message : String(error));
+              }
+              const desiredHash = desired ? computeHash(desired) : null;
+              const running = runningConfig();
+              const serverStatus = buildServerStatus(running, readinessState.get());
+              const activeRevision = serverStatus.active_revision;
+              const reload =
                 configWatcher?.reloadStatus() ?? inactiveReloadStatus;
-              headers.set("ETag", `"${desiredHash}"`);
+              // No ETag without a readable file: a PATCH could not apply to it anyway.
+              if (desiredHash) headers.set("ETag", `"${desiredHash}"`);
               return new Response(
                 JSON.stringify({
-                  desired: effective,
-                  effective,
+                  desired,
+                  desired_error: desiredError,
+                  effective: running,
                   sources,
                   active_revision: activeRevision,
+                  status: serverStatus,
                   runtime: {
                     target: "local",
                     desired_source: configPath,
                     desired_source_hash: desiredHash,
                     active_revision: activeRevision,
                     active_source_hash: activeRevision,
-                    ...status,
-                    readiness: readinessState.get(),
+                    ...reload,
+                    readiness: serverStatus.readiness,
                     runtime: "running",
-                    version: deployment.version,
-                    deployment_runtime: deployment.runtime,
-                    image_variant: deployment.image_variant,
+                    version: serverStatus.version,
+                    deployment_runtime: serverStatus.deployment.runtime,
+                    image_variant: serverStatus.deployment.image_variant,
                   },
                 }),
                 { status: 200, headers },
@@ -693,6 +730,8 @@ export async function startServer(opts?: {
               const auditChanges: AdminAuditChange[] = [];
               for (const [k, v] of Object.entries(body.changes ?? {})) {
                 lastResult = await setDottedKey(k, String(v), {
+                  // The file this server watches, which the ETag above was taken from.
+                  configPath,
                   contextName: "remote",
                 });
                 auditChanges.push({

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { compareVersions, diffRetrievalSettings, isWarnableDrift } from "../src/drift";
+import { compareVersions, diffRetrievalSettings, isWarnableDrift, retrievalSettings } from "../src/drift";
 import type { Config } from "../src/types";
 
 describe("compareVersions", () => {
@@ -25,6 +25,8 @@ describe("compareVersions", () => {
 });
 
 describe("diffRetrievalSettings", () => {
+  const diff = (local: unknown, remote: unknown) =>
+    diffRetrievalSettings(retrievalSettings(local as Config), retrievalSettings(remote as Config));
   const base = {
     output: { top_k: 10, max_top_k: 50 },
     recall: { k_lexical: 30, k_vector: 30, k_rerank: 50 },
@@ -39,14 +41,14 @@ describe("diffRetrievalSettings", () => {
   test("reports no difference for identical retrieval settings, even with other endpoints", () => {
     const remote = structuredClone(base) as any;
     remote.inference.embedding.endpoint = "http://other/v1";
-    expect(diffRetrievalSettings(base, remote)).toEqual([]);
+    expect(diff(base, remote)).toEqual([]);
   });
 
   test("reports top_k and model differences", () => {
     const remote = structuredClone(base) as any;
     remote.output.top_k = 5;
     remote.inference.reranker.model = "rr2";
-    expect(diffRetrievalSettings(base, remote)).toEqual([
+    expect(diff(base, remote)).toEqual([
       { key: "output.top_k", local: 10, remote: 5 },
       { key: "inference.reranker.model", local: "rr", remote: "rr2" },
     ]);
@@ -55,14 +57,14 @@ describe("diffRetrievalSettings", () => {
   test("a server without a reranker differs from a client with one", () => {
     const remote = structuredClone(base) as any;
     delete remote.inference.reranker;
-    expect(diffRetrievalSettings(base, remote)).toEqual([
+    expect(diff(base, remote)).toEqual([
       { key: "inference.reranker.model", local: "rr", remote: null },
     ]);
   });
 
   test("compares models only when both sides use the same inference mode", () => {
     const local = { ...structuredClone(base), inference: { mode: "local", bundle: "b", models_dir: "m", embedding: { model: "bge", dimension: 3 } } } as unknown as Config;
-    expect(diffRetrievalSettings(local, base)).toEqual([
+    expect(diff(local, base)).toEqual([
       { key: "inference.mode", local: "local", remote: "remote" },
     ]);
   });
@@ -70,7 +72,13 @@ describe("diffRetrievalSettings", () => {
   test("a value the server does not report is not a difference", () => {
     const remote = structuredClone(base) as any;
     delete remote.output.max_top_k;
-    expect(diffRetrievalSettings(base, remote)).toEqual([]);
+    expect(diff(base, remote)).toEqual([]);
+  });
+
+  test("a config from an older server with a missing section is read, not thrown on", () => {
+    const remote = { output: { top_k: 5 } };
+    expect(retrievalSettings(remote as unknown as Config)).toEqual({ "output.top_k": 5 });
+    expect(diff(base, remote)).toEqual([{ key: "output.top_k", local: 10, remote: 5 }]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { unknownOptionError } from "../arg-errors";
 import { resolveConfigPath } from "../config";
 import packageJson from "../../package.json" with { type: "json" };
-import { compareVersions, diffRetrievalSettings, isWarnableDrift } from "../drift";
+import { compareVersions, diffRetrievalSettings, isWarnableDrift, retrievalSettings } from "../drift";
 import { diagnose, type DoctorCheck } from "../doctor";
 import { getEffectiveConfig } from "../config-service";
 import type { ContextAdapter } from "../adapters";
@@ -86,7 +86,7 @@ export async function runDoctor(options: {
   parseDoctorArgs(options.args ?? []);
   if (options.context.type === "remote") {
     const context = options.context;
-    const [{ status, effective: remoteEffective }, caps] = await Promise.all([
+    const [{ status, effective: remoteEffective, server }, caps] = await Promise.all([
       options.adapter.configSnapshot(),
       options.adapter.getCapabilities(),
     ]);
@@ -97,7 +97,9 @@ export async function runDoctor(options: {
     let settingsNote: string | null = null;
     try {
       const localConfig = await getEffectiveConfig(resolveConfigPath());
-      settingsDrift = diffRetrievalSettings(localConfig.effective, remoteEffective);
+      // A server with /status reports the settings it runs. An older one only has its config.
+      const remoteSettings = server?.retrieval_settings ?? retrievalSettings(remoteEffective);
+      settingsDrift = diffRetrievalSettings(retrievalSettings(localConfig.effective), remoteSettings);
     } catch (error) {
       settingsNote = `settings comparison skipped: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -111,7 +113,7 @@ export async function runDoctor(options: {
       deployment_runtime: status.deployment_runtime,
       image_variant: status.image_variant ?? null,
       runtime: status.runtime,
-      readiness: status.readiness,
+      readiness: server?.readiness ?? status.readiness,
       active_revision: status.active_revision,
       capabilities: caps,
       restart_required_keys: status.restart_required_keys,
@@ -137,7 +139,7 @@ export async function runDoctor(options: {
       console.log(`deployment runtime: ${remoteReport.deployment_runtime}`);
       console.log(`image variant: ${remoteReport.image_variant ?? "none"}`);
       console.log(`runtime: ${remoteReport.runtime}`);
-      console.log(`readiness: ${remoteReport.readiness.status} (${remoteReport.readiness.capability})`);
+      console.log(`readiness: ${remoteReport.readiness.status} (retrieval: ${remoteReport.readiness.retrieval ?? "none yet"})`);
       console.log(`active revision: ${remoteReport.active_revision}`);
       console.log(`persistence: ${caps.persistence}`);
       console.log(`config read: ${caps.config_read}`);

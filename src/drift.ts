@@ -38,35 +38,61 @@ export function isWarnableDrift(comparison: VersionComparison): boolean {
   return comparison.drift === "minor" || comparison.drift === "major";
 }
 
-function modelOf(config: Config, stage: "embedding" | "reranker"): string | null {
-  const inference = config.inference;
-  if (stage === "embedding") return inference.embedding.model;
-  return inference.mode === "remote" ? (inference.reranker?.model ?? null) : null;
+/** The settings that change which skills a query returns, keyed by their dotted config path. */
+export interface RetrievalSettings {
+  "inference.mode": Config["inference"]["mode"];
+  "output.top_k": number;
+  "output.max_top_k": number;
+  "recall.k_lexical": number;
+  "recall.k_vector": number;
+  "recall.k_rerank": number | null;
+  "inference.embedding.model": string;
+  "inference.reranker.model": string | null;
 }
 
+type PartialConfig = {
+  inference?: { mode?: unknown; embedding?: { model?: unknown }; reranker?: { model?: unknown } | null };
+  output?: { top_k?: unknown; max_top_k?: unknown };
+  recall?: { k_lexical?: unknown; k_vector?: unknown; k_rerank?: unknown };
+};
+
 /**
- * The settings that change which skills a query returns. Endpoints and tokens are left out
- * on purpose: they legitimately differ between a workstation and a server. Model names are
- * compared only when both sides use the same inference mode, since a local bundle id never
- * equals a remote model name. A value the server does not report is skipped, not flagged.
+ * Reads the retrieval settings from a config. Endpoints and tokens are left out on purpose:
+ * they legitimately differ between a workstation and a server. A config from an older
+ * server can lack a section, so a value it does not carry is left out rather than guessed.
  */
-export function diffRetrievalSettings(local: Config, remote: Config): SettingDifference[] {
-  const sameMode = local.inference.mode === remote.inference.mode;
-  const pairs: [string, unknown, unknown][] = [
-    ["inference.mode", local.inference.mode, remote.inference?.mode],
-    ["output.top_k", local.output.top_k, remote.output?.top_k],
-    ["output.max_top_k", local.output.max_top_k, remote.output?.max_top_k],
-    ["recall.k_lexical", local.recall.k_lexical, remote.recall?.k_lexical],
-    ["recall.k_vector", local.recall.k_vector, remote.recall?.k_vector],
-    ["recall.k_rerank", local.recall.k_rerank ?? null, remote.recall ? (remote.recall.k_rerank ?? null) : undefined],
-  ];
-  if (sameMode) {
-    pairs.push(
-      ["inference.embedding.model", modelOf(local, "embedding"), remote.inference?.embedding?.model],
-      ["inference.reranker.model", modelOf(local, "reranker"), modelOf(remote, "reranker")],
-    );
-  }
-  return pairs
-    .filter(([, l, r]) => r !== undefined && l !== r)
-    .map(([key, l, r]) => ({ key, local: l, remote: r }));
+export function retrievalSettings(config: Config | PartialConfig): Partial<RetrievalSettings> {
+  const c = config as PartialConfig;
+  const mode = c.inference?.mode;
+  const settings: Record<string, unknown> = {
+    "inference.mode": mode,
+    "output.top_k": c.output?.top_k,
+    "output.max_top_k": c.output?.max_top_k,
+    "recall.k_lexical": c.recall?.k_lexical,
+    "recall.k_vector": c.recall?.k_vector,
+    "recall.k_rerank": c.recall ? (c.recall.k_rerank ?? null) : undefined,
+    "inference.embedding.model": c.inference?.embedding?.model,
+    // Only remote inference has a reranker model. A local bundle carries its own.
+    "inference.reranker.model": mode === undefined ? undefined : mode === "remote" ? (c.inference?.reranker?.model ?? null) : null,
+  };
+  for (const key of Object.keys(settings)) if (settings[key] === undefined) delete settings[key];
+  return settings as Partial<RetrievalSettings>;
+}
+
+const MODEL_KEYS = new Set(["inference.embedding.model", "inference.reranker.model"]);
+
+/**
+ * Compares two sets of retrieval settings. Model names are compared only when both sides use
+ * the same inference mode, since a local bundle id never equals a remote model name. A value
+ * the server does not report is skipped, not flagged.
+ */
+export function diffRetrievalSettings(
+  local: Partial<RetrievalSettings>,
+  remote: Partial<RetrievalSettings>,
+): SettingDifference[] {
+  const sameMode = local["inference.mode"] === remote["inference.mode"];
+  return (Object.keys(local) as (keyof RetrievalSettings)[])
+    .filter((key) => sameMode || !MODEL_KEYS.has(key))
+    .filter((key) => remote[key] !== undefined && local[key] !== remote[key])
+    .map((key) => ({ key, local: local[key], remote: remote[key] }));
 }

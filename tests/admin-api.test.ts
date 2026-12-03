@@ -131,6 +131,27 @@ describe("Admin HTTP Control Plane (/admin/v1/*) (AC7, AC8, AC9, AC10)", () => {
     });
   });
 
+  it("reports the config the process runs as effective, apart from the file it was started beside", async () => {
+    // An injected config stands in for a running one that the file has not caught up with.
+    const config = { ...(await getTestConfig(true)), output: { top_k: 3, max_top_k: 50 } };
+    serverHandle = await startServer({ transport: "http", port: 0, config });
+    const res = await fetch(`http://127.0.0.1:${serverHandle.port}/admin/v1/config`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const data = await res.json();
+    expect(data.effective.output.top_k).toBe(3);
+    expect(data.desired.output.top_k).not.toBe(3);
+    expect(data.status).toMatchObject({
+      version: packageJson.version,
+      deployment: { runtime: "host", image_variant: null },
+      active_revision: data.active_revision,
+      retrieval_settings: { "output.top_k": 3 },
+    });
+    // The readiness snapshot names its retrieval capability; there is no capability field.
+    expect(data.status.readiness).toHaveProperty("retrieval");
+    expect(data.runtime.readiness).toEqual(data.status.readiness);
+  });
+
   it("handles PATCH /admin/v1/config with If-Match (AC8)", async () => {
     const config = await getTestConfig(true);
     serverHandle = await startServer({ transport: "http", port: 0, config });
@@ -179,7 +200,7 @@ describe("Admin HTTP Control Plane (/admin/v1/*) (AC7, AC8, AC9, AC10)", () => {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     const etag = getRes.headers.get("ETag")!;
-    const before = (await getRes.json()).effective;
+    const before = (await getRes.json()).desired;
 
     const resPatch = await fetch(`${baseUrl}/admin/v1/config`, {
       method: "PATCH",

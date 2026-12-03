@@ -170,6 +170,14 @@ identity: `runtime` says whether the target is running, while
 `deployment_runtime` and `image_variant` match `doctor` and `/health/ready`.
 The JSON response contains no credential, API-key, or token values.
 
+Against a remote context, `config show` and `config get` report the
+configuration the server runs. When its config file has moved ahead, after a
+failed reload or with a key that waits for a restart, `config show` prints a
+note on stderr, and so it does when the server cannot read the file at all.
+`config status` prints the last reload error and the keys that wait for a
+restart. `config diff`, `--sources` and the prior value in
+`config set --dry-run` describe the file, which is what `config set` edits.
+
 `config init` writes only `vault_path`. It leaves an existing config unchanged
 and does not add `local_vault_paths`. Remote contexts administer the deployed
 server configuration; they never administer agent skill installation, pins,

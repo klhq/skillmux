@@ -9,6 +9,8 @@ const CLI_PATH = join(process.cwd(), "src/cli.ts");
 let server: ReturnType<typeof Bun.serve>;
 let serverVersion = "";
 let serverTopK = 10;
+/** top_k the server runs, when it differs from its config file. Null for a server older than /status. */
+let runningTopK: number | null = null;
 let env: Record<string, string>;
 
 function effective(topK: number) {
@@ -37,12 +39,13 @@ beforeAll(() => {
           effective: effective(serverTopK),
           sources: {},
           active_revision: "r1",
+          ...(runningTopK === null ? {} : { status: { retrieval_settings: { "output.top_k": runningTopK } } }),
           runtime: {
             version: serverVersion,
             deployment_runtime: "docker",
             image_variant: "full",
             runtime: "running",
-            readiness: { status: "ready", capability: "reranked" },
+            readiness: { status: "ready", retrieval: "reranked", skills: 1 },
             active_revision: "r1",
             restart_required_keys: [],
             last_reload_error: null,
@@ -109,6 +112,19 @@ describe("skillmux doctor against a remote server", () => {
     const result = await doctor();
     expect({ code: result.exitCode, err: result.stderr }).toEqual({ code: 0, err: "" });
     expect(result.stdout).not.toContain("warning:");
+    expect(result.stdout).toContain("readiness: ready (retrieval: reranked)");
+  });
+
+  test("compares against the settings the server runs, not its config file", async () => {
+    serverVersion = packageJson.version;
+    serverTopK = 10;
+    runningTopK = 7;
+    try {
+      const result = await doctor();
+      expect(result.stdout).toContain("warning: output.top_k differs: client 10, server 7");
+    } finally {
+      runningTopK = null;
+    }
   });
 
   test("warns when the server is a minor version behind and top_k differs", async () => {
