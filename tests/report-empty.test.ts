@@ -1,40 +1,86 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { emptyReportHint, isEmptyReport } from "../src/commands/report";
-import { computeStats } from "../src/stats";
+import { auditActivity, auditActivityAt, insertAudit, insertFetch, openAudit } from "../src/db";
+import { computeStats, type StatsResponse } from "../src/stats";
 
 const since = new Date("2026-12-01T00:00:00.000Z");
 const until = new Date("2026-12-02T00:00:00.000Z");
 const empty = computeStats([], since, until);
+const window = "between 2026-12-01T00:00:00.000Z and 2026-12-02T00:00:00.000Z";
+const tmp = mkdtempSync(join(tmpdir(), "skillmux-report-empty-"));
 
-describe("empty report hint", () => {
-  test("a window with an uncorrelated fetch is not empty", () => {
-    expect(isEmptyReport(empty)).toBe(true);
-    const withFetch = computeStats([], since, until, [
-      { ts: "2026-12-01T01:00:00.000Z", skill_id: "a", resolve_audit_id: null, rank_at_resolve: null } as never,
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+describe("audit activity", () => {
+  test("counts a fetch in the window whose resolve came before it, and finds the newest row in any table", () => {
+    const dir = join(tmp, "activity");
+    const db = openAudit(dir);
+    insertAudit(db, { ts: "2026-11-30T23:59:00.000Z", query: "q", retrieval: "lexical", candidates: [], latency_ms: 1 });
+    insertFetch(db, { ts: "2026-12-01T00:01:00.000Z", skill_id: "a", resolve_audit_id: 1, rank_at_resolve: 1 });
+    expect(auditActivity(db, since.toISOString())).toEqual({ in_window: 1, newest: "2026-12-01T00:01:00.000Z" });
+    db.close();
+  });
+
+  test("looking at a missing log creates nothing", () => {
+    const path = join(tmp, "absent", "audit.sqlite3");
+    expect(auditActivityAt(path, since.toISOString())).toEqual({ in_window: 0, newest: null });
+    expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe("empty report", () => {
+  test("a database that could be read decides for itself; otherwise the stats do", () => {
+    expect(isEmptyReport(empty, { in_window: 1, newest: null })).toBe(false);
+    expect(isEmptyReport(empty, { in_window: 0, newest: null })).toBe(true);
+    expect(isEmptyReport(empty, null)).toBe(true);
+    expect(isEmptyReport(empty, { error: "locked" })).toBe(true);
+  });
+
+  test("a server report without the acceptance signal does not crash the check", () => {
+    const old = { ...empty, acceptance: undefined } as unknown as StatsResponse;
+    expect(isEmptyReport(old, null)).toBe(true);
+  });
+
+  test("a database with no rows at all says nothing has routed and where to look", () => {
+    const lines = emptyReportHint({ kind: "local", path: "/s/audit.sqlite3" }, empty, { in_window: 0, newest: null });
+    expect(lines).toEqual([
+      `no resolves or fetches ${window} in /s/audit.sqlite3.`,
+      "It holds no resolves or fetches at all, so nothing has routed through it.",
+      expect.stringContaining("--context <name> or --server <url>"),
     ]);
-    expect(isEmptyReport(withFetch)).toBe(false);
   });
 
-  test("a local database this report created says nothing here has routed", () => {
-    const lines = emptyReportHint({ kind: "local", path: "/s/audit.sqlite3", existed: false }, empty, null);
-    expect(lines[0]).toBe(
-      "no requests between 2026-12-01T00:00:00.000Z and 2026-12-02T00:00:00.000Z in /s/audit.sqlite3.",
+  test("older records suggest a wider window, and only the local database still gets routing advice", () => {
+    const older = { in_window: 0, newest: "2026-11-01T00:00:00.000Z" };
+    const local = emptyReportHint({ kind: "local", path: "/s/audit.sqlite3" }, empty, older);
+    expect(local[1]).toBe("Its newest record is from 2026-11-01T00:00:00.000Z; widen --since to include it.");
+    expect(local[2]).toContain("audit export");
+    expect(emptyReportHint({ kind: "db", path: "/x.sqlite3" }, empty, older)).toHaveLength(2);
+  });
+
+  test("a record dated after the window points at the clock, not at --since", () => {
+    const lines = emptyReportHint({ kind: "db", path: "/x.sqlite3" }, empty, { in_window: 0, newest: "2027-01-01T00:00:00.000Z" });
+    expect(lines[1]).toContain("dated after the window; check the clock");
+  });
+
+  test("an unreadable database is not reported as empty of records", () => {
+    const lines = emptyReportHint({ kind: "db", path: "/x.sqlite3" }, empty, { error: "database is locked" });
+    expect(lines[1]).toBe("Its older records could not be read: database is locked.");
+    expect(lines.join("\n")).not.toContain("no resolves or fetches at all");
+  });
+
+  test("a --server URL names no context, and an export gets one line", () => {
+    expect(emptyReportHint({ kind: "server", url: "http://h:7777" }, empty, null)[0]).toBe(
+      `no resolves or fetches ${window} on http://h:7777.`,
     );
-    expect(lines[1]).toContain("did not exist before this report");
-    expect(lines[2]).toContain("--context <name> or --server <url>");
-  });
-
-  test("a local database with older records suggests a wider window and still names other contexts", () => {
-    const lines = emptyReportHint({ kind: "local", path: "/s/audit.sqlite3", existed: true }, empty, "2026-11-01T00:00:00.000Z");
-    expect(lines[1]).toBe("Its newest request is from 2026-11-01T00:00:00.000Z; widen --since to include it.");
-    expect(lines[2]).toContain("audit export");
-  });
-
-  test("an empty --db file gets the routing advice, an empty export does not", () => {
-    expect(emptyReportHint({ kind: "db", path: "/x.sqlite3" }, empty, null).join("\n")).toContain("audit export");
-    const exportLines = emptyReportHint({ kind: "export", path: "/a.jsonl" }, empty, null);
-    expect(exportLines).toEqual([
-      "no requests between 2026-12-01T00:00:00.000Z and 2026-12-02T00:00:00.000Z in the export /a.jsonl.",
+    expect(emptyReportHint({ kind: "server", url: "http://h:7777", context: "innie" }, empty, null)[0]).toContain(
+      "(context innie)",
+    );
+    expect(emptyReportHint({ kind: "export", path: "/a.jsonl" }, empty, null)).toEqual([
+      `no resolves or fetches ${window} in the export /a.jsonl.`,
     ]);
   });
 });

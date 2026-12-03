@@ -2349,7 +2349,7 @@ describe("skillmux report CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("total=1 empty_shortlist=0");
     expect(result.stdout).toContain("first-skill candidate=1");
-    expect(result.stderr).not.toContain("no requests");
+    expect(result.stderr).not.toContain("no resolves or fetches");
 
     rmSync(dbDir, { recursive: true, force: true });
   });
@@ -2398,8 +2398,9 @@ describe("skillmux report CLI", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("total=0 empty_shortlist=0");
-    expect(result.stderr).toContain(`no requests between`);
-    expect(result.stderr).toContain(`on http://127.0.0.1:${handle.port}`);
+    expect(result.stderr).toContain("no resolves or fetches between");
+    expect(result.stderr).toContain(`on http://127.0.0.1:${handle.port}.`);
+    expect(result.stderr).not.toContain("context custom");
     expect(result.stderr).toContain("stdio MCP server");
 
     await handle.stop();
@@ -2423,7 +2424,7 @@ describe("skillmux report CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout).data.source).toEqual({ kind: "db", path });
     expect(result.stderr).toContain(`in ${path}.`);
-    expect(result.stderr).toContain("newest request is from 2026-01-02T03:04:05.000Z; widen --since");
+    expect(result.stderr).toContain("newest record is from 2026-01-02T03:04:05.000Z; widen --since");
     // The database has records, so it is the right one: no routing advice.
     expect(result.stderr).not.toContain("audit export");
 
@@ -2513,7 +2514,7 @@ describe("skillmux report CLI", () => {
       "requests: total=0 empty_shortlist=0",
     );
     // An empty local report says which database it read and where routing may run instead.
-    expect(result.stderr).toMatch(/no requests between \S+ and \S+ in \S+audit\.sqlite3\./);
+    expect(result.stderr).toMatch(/no resolves or fetches between \S+ and \S+ in \S+audit\.sqlite3\./);
     expect(result.stderr).toContain("--context <name> or --server <url>");
     expect(result.stderr).toContain("skillmux audit export");
   });

@@ -543,15 +543,16 @@ uncorrelated fetch count instead of printing a misleading `0.000`. It also
 lists the top queries that returned candidates but received no correlated
 fetch, distinct from the existing top empty-shortlist list.
 
-A report with no requests in the window looks the same as one read from the
-wrong place, so `report` then prints a warning on stderr that names the
-database, export or server it read. For a database it also says whether the
-database holds older requests (widen `--since`), holds none, or did not exist
-before the report ran. When the local database or an empty `--db` file is the
-likely wrong place, it suggests where routing may run instead: a shared server
+A report with no resolves or fetches in the window looks the same as one read
+from the wrong place, so `report` then prints a warning on stderr that names
+the database, export or server it read. For a database it also looks at every
+row, read-only, and says whether its newest record is older than the window
+(widen `--since`), dated after it (check the writer's clock), or whether it
+holds no records at all. When the local database is read, or a `--db` file
+that holds nothing, it suggests where routing may run instead: a shared server
 (`--context` or `--server`), or a stdio MCP server in a container or on
 another host, whose audit log stays where it runs (`audit export` there, then
-`--from`). The JSON report carries the same answer as `source`: `{ "kind":
+`--from`). The JSON report carries what was read as `source`: `{ "kind":
 "local" | "db" | "export" | "server", ... }` with the path or the server URL.
 
 `report` also prints a context savings section that compares two setups for

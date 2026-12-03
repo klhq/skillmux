@@ -62,6 +62,44 @@ export function openAudit(stateDir: string): Database {
   return db;
 }
 
+/** Resolves and fetches in an audit log: how many fall in a window, and the newest of all. */
+export interface AuditActivity {
+  in_window: number;
+  newest: string | null;
+}
+
+const ACTIVITY_TABLES = ["audit", "fetch", "file_fetch"];
+
+/**
+ * Counts rows across the resolve and fetch tables, so a window that holds only a fetch whose
+ * resolve came earlier still counts as activity. Tables the log does not have yet are skipped.
+ */
+export function auditActivity(db: Database, sinceIso: string): AuditActivity {
+  const present = new Set(
+    (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name),
+  );
+  let in_window = 0;
+  let newest: string | null = null;
+  for (const table of ACTIVITY_TABLES.filter((name) => present.has(name))) {
+    const row = db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ts >= ?`).get(sinceIso) as { n: number };
+    in_window += row.n;
+    const last = (db.query(`SELECT MAX(ts) AS ts FROM ${table}`).get() as { ts: string | null }).ts;
+    if (last !== null && (newest === null || Date.parse(last) > Date.parse(newest))) newest = last;
+  }
+  return { in_window, newest };
+}
+
+/** auditActivity for a log on disk, opened read-only so that looking never creates one. */
+export function auditActivityAt(path: string, sinceIso: string): AuditActivity {
+  if (!existsSync(path)) return { in_window: 0, newest: null };
+  const db = new Database(path, { readonly: true });
+  try {
+    return auditActivity(db, sinceIso);
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * When this machine's router last answered a query, from its audit log. Opens the log read-only
  * and creates nothing, so a machine that never served a query reports null. A log that cannot
