@@ -4,7 +4,7 @@ import { rollbackConfigAgents, writeConfigAgents, type ConfigAgentsWrite } from 
 import { expandHome, loadConfig, resolveConfigPath } from "../config";
 import { adoptSurfaces } from "../init";
 import { isAgentId, planAgentSurfaces, SUPPORTED_AGENT_IDS, type AgentId } from "../init-agents";
-import { parseManifest, resolveManifestPath, resolveSyncSurfaces } from "../manifest";
+import { loadManifest, resolveManifestPath, resolveSyncSurfaces } from "../manifest";
 import { dryRunTag, emitSuccess, green, unknownSubcommandError, yellow } from "../output";
 import {
   applyTargetMarkerRehome,
@@ -164,7 +164,7 @@ export async function runAgent(
   if (subCommand === "rehome") {
     const manifestPath = resolveManifestPath(vaultPath);
     if (!manifestPath) throw new Error(`no skillmux.toml found at ${vaultPath}; run skillmux init first`);
-    const manifest = parseManifest(await Bun.file(manifestPath).text());
+    const manifest = loadManifest(await Bun.file(manifestPath).text());
     const localVaultPaths = config.local_vault_paths.map(expandHome);
     const plans = [];
     for (const surface of resolveSyncSurfaces(manifest, config.agents)) {

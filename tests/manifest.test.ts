@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+  everyProjectPathMissing,
+  loadManifest,
   parseManifest,
+  parseManifestUnchecked,
   pinCore,
   pinProject,
   LEGACY_TARGETS_ERROR,
   resolveManifestPath,
   resolveSyncSurfaces,
+  summarizeProjectPaths,
   serializeManifest,
   unpinCore,
   unpinProject,
@@ -190,7 +194,7 @@ skills = []
 });
 
 describe("resolveSyncSurfaces", () => {
-  const manifest = parseManifest(`
+  const manifest = loadManifest(`
 [core]
 skills = []
 
@@ -239,7 +243,7 @@ skills = []
   });
 
   test("expands a leading ~ in project paths against this machine's home", () => {
-    const tilde = parseManifest(`
+    const tilde = loadManifest(`
 [core]
 skills = []
 
@@ -247,7 +251,7 @@ skills = []
 paths = ["~/code/repo1", "/work/abs"]
 skills = []
 agents = ["claude-code"]
-`);
+`, { home: "/home/test" });
     const [surface] = resolveSyncSurfaces(tilde, ["claude-code"], { home: "/home/test" });
     expect(surface!.projectGroups.go!.paths).toEqual(["/home/test/code/repo1", "/work/abs"]);
   });
@@ -820,5 +824,85 @@ describe("resolveManifestPath (Shim 3)", () => {
     expect(path).toBeNull();
 
     rmSync(tmp, { recursive: true, force: true });
+  });
+});
+
+describe("loadManifest and parseManifest", () => {
+  const toml = `[core]
+skills = []
+
+[project.go]
+paths = ["~/code/repo1", "/work/abs"]
+skills = []
+agents = ["claude-code"]
+`;
+
+  test("loadManifest expands ~ once, so no consumer sees a raw ~/ path", () => {
+    expect(loadManifest(toml, { home: "/home/a" }).project!.go!.paths).toEqual(["/home/a/code/repo1", "/work/abs"]);
+    expect(loadManifest(toml, { home: "/home/b" }).project!.go!.paths).toEqual(["/home/b/code/repo1", "/work/abs"]);
+  });
+
+  test("parseManifest keeps ~, so writing a manifest back does not bake in this machine's home", () => {
+    const parsed = parseManifest(toml);
+    expect(parsed.project!.go!.paths).toEqual(["~/code/repo1", "/work/abs"]);
+    expect(serializeManifest(parsed)).toContain('"~/code/repo1"');
+  });
+});
+
+describe("requires", () => {
+  const withRequires = (range: string) => `requires = ${JSON.stringify(range)}\n\n[core]\nskills = []\n`;
+
+  test("accepts a binary inside the range", () => {
+    expect(parseManifest(withRequires(">=1.20.4"), { version: "1.20.4" }).requires).toBe(">=1.20.4");
+    expect(parseManifest(withRequires(">=1.20.4"), { version: "2.0.0" }).requires).toBe(">=1.20.4");
+  });
+
+  test("refuses an older binary and names the version it needs", () => {
+    expect(() => parseManifest(withRequires(">=1.20.4"), { version: "1.20.3" })).toThrow(
+      "skillmux.toml requires skillmux >=1.20.4, but this is 1.20.3",
+    );
+  });
+
+  test("a prerelease of a satisfying release is accepted", () => {
+    expect(() => parseManifest(withRequires(">=1.20.4"), { version: "1.21.0-rc.1" })).not.toThrow();
+  });
+
+  test("parseManifestUnchecked ignores the version gate, for readers that never act on the manifest", () => {
+    expect(parseManifestUnchecked(withRequires(">=999.0.0")).requires).toBe(">=999.0.0");
+  });
+
+  test("a manifest without requires runs on any binary", () => {
+    expect(() => parseManifest("[core]\nskills = []\n", { version: "0.0.1" })).not.toThrow();
+  });
+
+  test("survives serialization, written before the tables", () => {
+    const manifest = parseManifest(withRequires(">=1.20.4"), { version: "1.20.4" });
+    const text = serializeManifest(manifest);
+    expect(text.startsWith('requires = ">=1.20.4"\n')).toBe(true);
+    expect(parseManifest(text, { version: "1.20.4" }).requires).toBe(">=1.20.4");
+  });
+});
+
+describe("project path summaries", () => {
+  const manifest = (paths: string[][]) =>
+    loadManifest(
+      `[core]\nskills = []\n\n${paths
+        .map((p, i) => `[project.g${i}]\npaths = ${JSON.stringify(p)}\nskills = []\nagents = []\n`)
+        .join("\n")}`,
+    );
+
+  test("counts the paths that exist on this host", () => {
+    const summaries = summarizeProjectPaths(manifest([[import.meta.dir, "/no/such/path"]]));
+    expect(summaries).toEqual([{ group: "g0", configured: 2, present: 1 }]);
+    expect(everyProjectPathMissing(summaries)).toBe(false);
+  });
+
+  test("flags a manifest where no configured path exists", () => {
+    expect(everyProjectPathMissing(summarizeProjectPaths(manifest([["/no/a"], ["/no/b"]])))).toBe(true);
+  });
+
+  test("a manifest with no project paths is not a path bug", () => {
+    expect(everyProjectPathMissing(summarizeProjectPaths(manifest([])))).toBe(false);
+    expect(everyProjectPathMissing(summarizeProjectPaths(manifest([[]])))).toBe(false);
   });
 });

@@ -1,15 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mock } from "bun:test";
 
-let fakeHome = `/tmp/fake-home-migration-${crypto.randomUUID()}`;
-
-mock.module("node:os", () => {
-  return {
-    homedir: () => fakeHome,
-    tmpdir: () => "/tmp",
-  };
+const originalHome = process.env.HOME;
+const fakeHome = `/tmp/fake-home-migration-${crypto.randomUUID()}`;
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
+afterAll(() => {
+  process.env.HOME = originalHome;
 });
 
 import { loadConfig, migrateLegacyPaths, setConfigNoticeHandler, warnedEnv } from "../src/config";
@@ -25,7 +24,7 @@ async function configFile(content: string): Promise<string> {
 }
 
 afterEach(() => {
-  process.env = { ...originalEnv };
+  process.env = { ...originalEnv, HOME: fakeHome };
   for (const path of files.splice(0)) rmSync(path, { force: true });
 });
 

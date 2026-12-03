@@ -3,7 +3,10 @@ import { existsSync } from "node:fs";
 import { relative } from "node:path";
 import { expandHome, loadConfig } from "../config";
 import {
-  parseManifest,
+  everyProjectPathMissing,
+  loadManifest,
+  NO_PROJECT_PATHS_MESSAGE,
+  summarizeProjectPaths,
   resolveManifestPath,
   resolveSyncSurfaces,
   validateManifest,
@@ -136,11 +139,13 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
   const manifestPath = resolveManifestPath(vaultPath);
   if (!manifestPath) return { manifestFound: false, notes: [], dirs: [] };
 
-  const manifest = parseManifest(await Bun.file(manifestPath).text());
+  const manifest = loadManifest(await Bun.file(manifestPath).text());
   const localVaultPaths = config.local_vault_paths.map(expandHome);
   const { notes } = validateManifest(manifest, vaultPath, localVaultPaths);
   if (config.agents.length === 0) notes.push(NO_AGENTS_NOTE);
   for (const note of notes) log(`${cyan("note:")} ${note}`);
+  // Sync would otherwise finish "successfully" having touched no project at all.
+  if (everyProjectPathMissing(summarizeProjectPaths(manifest))) warnLine(NO_PROJECT_PATHS_MESSAGE);
 
   const summaries: SyncDirSummary[] = [];
   for (const surface of resolveSyncSurfaces(manifest, config.agents)) {
