@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
+import { preferredRemote, reachableFromRoots } from "./project-remotes";
 import { join, relative } from "node:path";
 import { createClients, RemoteInferenceError } from "./clients";
 import { embeddingDimension, expandHome, isLoopbackBindHost } from "./config";
@@ -9,6 +10,8 @@ import {
   everyProjectPathMissing,
   loadManifest,
   NO_PROJECT_PATHS_MESSAGE,
+  NO_PROJECT_ROOTS_MESSAGE,
+  remotesWithoutRoots,
   summarizeProjectPaths,
   resolveManifestPath,
   resolveSyncSurfaces,
@@ -175,7 +178,10 @@ export async function diagnose(
     checks.push({ name: "manifest", ok: true, detail: "not yet initialized" });
   } else {
     try {
-      const manifest = loadManifest(await Bun.file(manifestPath).text(), { home: environment.HOME });
+      const manifest = loadManifest(await Bun.file(manifestPath).text(), {
+        home: environment.HOME,
+        projectRoots: config.project_roots ?? [],
+      });
       const localVaultPaths = config.local_vault_paths.map(expandHome);
       validateManifest(manifest, vaultPath, localVaultPaths, { home: environment.HOME });
       checks.push({ name: "manifest", ok: true, detail: manifestPath });
@@ -186,7 +192,12 @@ export async function diagnose(
       // would report drift nobody in that deployment can or should act on.
       if (deployment.runtime === "host") {
         checks.push(...syncDriftChecks(vaultPath, manifest, config.agents, localVaultPaths, environment));
-        const projectPaths = projectPathsCheck(manifest);
+        // Only groups that reach this machine's agent directories count toward its warnings.
+        const syncedGroups = resolveSyncSurfaces(manifest, config.agents, {
+          home: environment.HOME,
+          codexHome: environment.CODEX_HOME,
+        }).flatMap((surface) => Object.keys(surface.projectGroups));
+        const projectPaths = projectPathsCheck(manifest, syncedGroups);
         if (projectPaths) checks.push(projectPaths);
       }
     } catch (error) {
@@ -330,18 +341,49 @@ function syncDriftChecks(
 }
 
 /**
- * Reports how many of each project group's paths exist on this host. A few missing is normal,
- * since not every repo is cloned on every machine, so only a manifest where none exist fails:
- * that is almost always a path bug, and sync would otherwise report success while doing nothing.
+ * Reports how many of each project group's paths and remotes resolve on this host, naming the
+ * ones that do not. A few missing is normal, since not every repo is cloned on every machine, so
+ * only a manifest where none resolve fails: that is almost always a bug, and sync would otherwise
+ * report success while doing nothing. Remotes in groups this machine syncs (`groups`, all when
+ * absent) are named when there are no project roots to search, since they can never match here.
+ * A listed path is pointed out when its checkout's own remote, which this machine's roots reach,
+ * could replace it, because the remote keeps the group through a rename and on other machines.
  */
-export function projectPathsCheck(manifest: LoadedManifest): DoctorCheck | undefined {
+export function projectPathsCheck(manifest: LoadedManifest, groups?: Iterable<string>): DoctorCheck | undefined {
   const summaries = summarizeProjectPaths(manifest);
   if (summaries.length === 0) return undefined;
-  const detail = summaries.map((s) => `${s.group} ${s.present}/${s.configured}`).join(", ");
+  const counts = summaries.map((s) => `${s.group} ${s.present}/${s.configured}`).join(", ");
+  const missing = summaries.flatMap((s) => [
+    ...s.missing_paths.map((path) => `${s.group}: path ${path}`),
+    ...s.missing_remotes.map((remote) => `${s.group}: remote ${remote}`),
+  ]);
+  const listedRemotes = new Set(Object.values(manifest.locations).flatMap((group) => Object.keys(group.remotes)));
+  const byRemote = [
+    ...new Set(
+      Object.values(manifest.locations).flatMap((group) =>
+        group.paths.flatMap((path) => {
+          // Only where following the advice keeps the group resolving on this machine.
+          if (!existsSync(path) || !reachableFromRoots(path, manifest.projectRoots)) return [];
+          const remote = preferredRemote(path);
+          return remote && !listedRemotes.has(remote) ? [`${path} (${remote})`] : [];
+        }),
+      ),
+    ),
+  ];
+  const withoutRoots = remotesWithoutRoots(manifest, groups);
+  const detail = [
+    counts,
+    ...(missing.length > 0 ? [`not on this host: ${missing.join(", ")}`] : []),
+    ...(byRemote.length > 0
+      ? [`could be listed by remote, to survive a rename or another layout (skillmux project add-remote): ${byRemote.join(", ")}`]
+      : []),
+    ...(withoutRoots ? [NO_PROJECT_ROOTS_MESSAGE] : []),
+  ].join("; ");
   if (everyProjectPathMissing(summaries)) {
-    return { name: "project_paths", ok: false, detail: `${NO_PROJECT_PATHS_MESSAGE} (${detail})`, failure_kind: "configuration" };
+    const message = withoutRoots ? NO_PROJECT_ROOTS_MESSAGE : NO_PROJECT_PATHS_MESSAGE;
+    return { name: "project_paths", ok: false, detail: `${message} (${detail})`, failure_kind: "configuration" };
   }
-  return { name: "project_paths", ok: true, detail: `paths present on this host: ${detail}` };
+  return { name: "project_paths", ok: true, detail: `resolved on this host: ${detail}` };
 }
 
 /**

@@ -738,7 +738,7 @@ describe("skillmux CLI usage", () => {
     const result = await runCli("project", "add", "somegroup");
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain(
-      "usage: skillmux project <init|list|show|add-path|remove-path|pin|unpin|attach|detach>",
+      "usage: skillmux project <init|list|show|add-path|remove-path|add-remote|remove-remote|pin|unpin|attach|detach>",
     );
     expect(result.stderr).not.toContain("project init [path]");
   });

@@ -1,5 +1,5 @@
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
 import { expandHomeFrom, homeDirectory } from "./config";
@@ -10,6 +10,7 @@ import {
   type SurfaceId,
 } from "./init-agents";
 import { resolveSkillRoot, SKILL_ID_PATTERN } from "./vault";
+import { findCheckouts, isRemoteId } from "./project-remotes";
 
 export const MANIFEST_FILENAME = "skillmux.toml";
 export const LEGACY_MANIFEST_FILENAME = "skr.toml";
@@ -25,8 +26,14 @@ export function resolveManifestPath(vaultPath: string): string | null {
 const groupNameSchema = z.string().regex(/^[a-z][a-z0-9_-]*$/).max(64);
 const skillIdSchema = z.string().regex(SKILL_ID_PATTERN);
 
+const remoteIdSchema = z.string().refine(isRemoteId, {
+  message: 'a remote is written as host/owner/name in lowercase, such as "github.com/klhq/skillmux"',
+});
+
 const projectGroupSchema = z.object({
-  paths: z.array(z.string().min(1)),
+  paths: z.array(z.string().min(1)).default([]),
+  /** Git remotes whose checkouts belong to the group, found under each machine's project_roots. */
+  remotes: z.array(remoteIdSchema).optional(),
   skills: z.array(skillIdSchema),
   agents: z.array(z.enum(SUPPORTED_AGENT_IDS)).default([]),
 }).strict();
@@ -47,9 +54,24 @@ export type Manifest = z.infer<typeof manifestSchema>;
 declare const pathsResolved: unique symbol;
 /**
  * A manifest whose project paths are absolute for this machine. Only `loadManifest` makes
- * one, so a function that takes this type cannot be handed raw `~/...` strings.
+ * one, so a function that takes this type cannot be handed raw `~/...` strings. Each group's
+ * `paths` already holds the checkouts its `remotes` matched, so every consumer syncs them alike.
  */
-export type LoadedManifest = Manifest & { readonly [pathsResolved]: true };
+export type LoadedManifest = Manifest & {
+  readonly [pathsResolved]: true;
+  /** Where each group's entries resolved on this machine, for reporting. */
+  readonly locations: Record<string, ProjectLocations>;
+  /** The project roots searched, expanded. Empty when the machine configures none. */
+  readonly projectRoots: readonly string[];
+};
+
+/** How one group's entries resolved on this machine. */
+export interface ProjectLocations {
+  /** The group's own `paths`, expanded. */
+  paths: string[];
+  /** Each remote and the checkouts of it found under the project roots. */
+  remotes: Record<string, string[]>;
+}
 
 export const LEGACY_TARGETS_ERROR =
   "skillmux.toml: [targets] is no longer supported. Each machine now lists its agents in " +
@@ -130,23 +152,60 @@ export function parseManifest(toml: string, options: { version?: string } = {}):
 }
 
 /**
- * Parses a manifest and expands a leading ~ in every project path, once, so every consumer
- * (sync's approval gate, syncProjectTargets, doctor's drift check, agent rehome) sees the
- * same absolute path. One "~/code/repo1" entry then serves every machine that keeps the
- * checkout at that place under its home.
+ * Parses a manifest and resolves every project group to directories on this machine, once, so
+ * every consumer (sync's approval gate, syncProjectTargets, doctor's drift check, agent rehome)
+ * sees the same absolute paths. A leading ~ in a path is expanded, so one "~/code/repo1" entry
+ * serves every machine that keeps the checkout at that place under its home. Each remote is
+ * matched against the checkouts found under `projectRoots` (this machine's `project_roots`), so
+ * a repository keeps its group wherever it is cloned and whatever its directory is called.
  */
-export function loadManifest(toml: string, options: { home?: string; version?: string } = {}): LoadedManifest {
+export function loadManifest(
+  toml: string,
+  options: { home?: string; version?: string; projectRoots: readonly string[] },
+): LoadedManifest {
   const manifest = parseManifest(toml, options);
   const home = options.home ?? homeDirectory();
-  const project = manifest.project
-    ? Object.fromEntries(
-        Object.entries(manifest.project).map(([name, group]) => [
-          name,
-          { ...group, paths: group.paths.map((path) => expandHomeFrom(path, home)) },
-        ]),
-      )
-    : undefined;
-  return { ...manifest, ...(project ? { project } : {}) } as LoadedManifest;
+  const projectRoots = [...new Set(options.projectRoots.map((root) => expandHomeFrom(root, home)))];
+  const groups = Object.entries(manifest.project ?? {});
+  // Scan only when some group names a remote: a manifest of paths costs nothing extra.
+  const checkouts =
+    projectRoots.length > 0 && groups.some(([, group]) => (group.remotes ?? []).length > 0)
+      ? findCheckouts(projectRoots, { home })
+      : new Map<string, string[]>();
+  const locations: Record<string, ProjectLocations> = {};
+  const project = Object.fromEntries(
+    groups.map(([name, group]) => {
+      const paths = group.paths.map((path) => expandHomeFrom(path, home));
+      const remotes = Object.fromEntries((group.remotes ?? []).map((remote) => [remote, checkouts.get(remote) ?? []]));
+      locations[name] = { paths, remotes };
+      return [name, { ...group, paths: uniqueDirectories([...paths, ...Object.values(remotes).flat()]) }];
+    }),
+  );
+  return {
+    ...manifest,
+    ...(manifest.project ? { project } : {}),
+    locations,
+    projectRoots,
+  } as unknown as LoadedManifest;
+}
+
+/**
+ * Drops a directory already listed in another spelling: a trailing slash, a `..`, or a symlink to
+ * it. A path and a remote that reach one checkout then sync it once. The first spelling is kept.
+ */
+function uniqueDirectories(paths: string[]): string[] {
+  const seen = new Set<string>();
+  return paths.filter((path) => {
+    let key = resolve(path);
+    try {
+      key = realpathSync(key);
+    } catch {
+      // A path that does not exist here keeps its resolved spelling.
+    }
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Parses and validates the shape only, without the version gate. For a reader that never acts on the manifest. */
@@ -186,8 +245,10 @@ export function serializeManifest(manifest: Manifest): string {
   const sections: string[] = [`${requires}[core]\nskills = ${tomlStringArray(manifest.core.skills)}${coreLimit}`];
 
   for (const [name, group] of Object.entries(manifest.project ?? {})) {
+    // remotes is written only when set, so a manifest that uses none keeps its exact bytes.
+    const remotes = group.remotes?.length ? `\nremotes = ${tomlStringArray(group.remotes)}` : "";
     sections.push(
-      `[project.${name}]\npaths = ${tomlStringArray(group.paths)}\nskills = ${tomlStringArray(group.skills)}\nagents = ${tomlStringArray(group.agents)}`,
+      `[project.${name}]\npaths = ${tomlStringArray(group.paths)}${remotes}\nskills = ${tomlStringArray(group.skills)}\nagents = ${tomlStringArray(group.agents)}`,
     );
   }
 
@@ -280,6 +341,7 @@ export function unpinProject(manifest: Manifest, skillId: string, group: string)
 export interface UpsertProjectOptions {
   name: string;
   paths: string[];
+  remotes?: string[];
   skills: string[];
   agents: AgentId[];
 }
@@ -307,6 +369,7 @@ export function upsertProject(manifest: Manifest, options: UpsertProjectOptions)
       ...manifest.project,
       [options.name]: {
         paths: [...new Set([...existingGroup.paths, ...options.paths])],
+        ...remoteList([...(existingGroup.remotes ?? []), ...(options.remotes ?? [])]),
         skills: [...new Set([...existingGroup.skills, ...options.skills])],
         agents: [...new Set([...existingGroup.agents, ...options.agents])],
       },
@@ -333,6 +396,28 @@ export function updateProjectPaths(
   };
 }
 
+export function updateProjectRemotes(
+  manifest: Manifest,
+  group: string,
+  changes: { add?: string[]; remove?: string[] },
+): Manifest {
+  const existingGroup = manifest.project?.[group];
+  if (!existingGroup) throw new Error(`[project.${group}] does not exist`);
+  for (const remote of changes.remove ?? []) {
+    if (!(existingGroup.remotes ?? []).includes(remote)) throw new Error(`${remote} is not in [project.${group}].remotes`);
+  }
+  const removed = new Set(changes.remove ?? []);
+  const { remotes: _previous, ...rest } = existingGroup;
+  const remotes = [...(existingGroup.remotes ?? []), ...(changes.add ?? [])].filter((remote) => !removed.has(remote));
+  return { ...manifest, project: { ...manifest.project, [group]: { ...rest, ...remoteList(remotes) } } };
+}
+
+/** A group's remotes field: left out when empty, so the group reads as it did before remotes. */
+function remoteList(remotes: string[]): { remotes?: string[] } {
+  const unique = [...new Set(remotes)];
+  return unique.length > 0 ? { remotes: unique } : {};
+}
+
 export function updateProjectAgents(
   manifest: Manifest,
   group: string,
@@ -351,32 +436,56 @@ export function updateProjectAgents(
 
 export interface ProjectPathSummary {
   group: string;
+  /** The group's paths and remotes. */
   configured: number;
-  /** Configured paths that exist on this host. */
+  /** Configured paths that exist on this host, and remotes with a checkout under the project roots. */
   present: number;
+  /** Paths that do not exist on this host. */
+  missing_paths: string[];
+  /** Remotes with no checkout under the project roots. */
+  missing_remotes: string[];
 }
 
-/** How many of each project group's paths exist on this host. */
+/** How many of each project group's paths and remotes resolve on this host, and which do not. */
 export function summarizeProjectPaths(manifest: LoadedManifest): ProjectPathSummary[] {
-  return Object.entries(manifest.project ?? {}).map(([group, { paths }]) => ({
-    group,
-    configured: paths.length,
-    present: paths.filter((path) => existsSync(path)).length,
-  }));
+  return Object.entries(manifest.locations).map(([group, { paths, remotes }]) => {
+    const missingPaths = paths.filter((path) => !existsSync(path));
+    const missingRemotes = Object.keys(remotes).filter((remote) => remotes[remote]!.length === 0);
+    const configured = paths.length + Object.keys(remotes).length;
+    return {
+      group,
+      configured,
+      present: configured - missingPaths.length - missingRemotes.length,
+      missing_paths: missingPaths,
+      missing_remotes: missingRemotes,
+    };
+  });
 }
+
+/** Remotes in the manifest that can match nothing, because this machine searches no project roots. */
+export function remotesWithoutRoots(manifest: LoadedManifest, groups?: Iterable<string>): boolean {
+  if (manifest.projectRoots.length > 0) return false;
+  const names = groups ? [...groups] : Object.keys(manifest.locations);
+  return names.some((name) => Object.keys(manifest.locations[name]?.remotes ?? {}).length > 0);
+}
+
+export const NO_PROJECT_ROOTS_MESSAGE =
+  "skillmux.toml lists project remotes, but config.toml sets no project_roots, so no checkout of them is found. " +
+  'Add the directories you clone into, such as project_roots = ["~/code"].';
 
 /**
- * One missing path is normal, since not every repo is cloned on every machine. When paths
- * are configured and none of them exist, a path bug (a wrong `~`, a typo) is far more likely
- * than a machine with no checkouts, and sync would otherwise report success while doing nothing.
+ * One missing path or remote is normal, since not every repo is cloned on every machine. When
+ * some are configured and none resolve, a bug (a wrong `~`, a typo, a missing project root) is far
+ * more likely than a machine with no checkouts, and sync would otherwise report success while
+ * doing nothing.
  */
 export function everyProjectPathMissing(summaries: readonly ProjectPathSummary[]): boolean {
   return summaries.some((s) => s.configured > 0) && summaries.every((s) => s.present === 0);
 }
 
 export const NO_PROJECT_PATHS_MESSAGE =
-  "none of the project paths in skillmux.toml exist on this host, so no project skills sync. " +
-  "Check the paths (a wrong ~ or a typo is the usual cause); " +
+  "none of the project paths or remotes in skillmux.toml resolve on this host, so no project skills sync. " +
+  "Check the paths (a wrong ~ or a typo is the usual cause) and project_roots; " +
   "ignore this on a machine that has none of these repos checked out.";
 
 export interface ManifestValidationResult {

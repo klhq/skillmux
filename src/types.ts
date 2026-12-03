@@ -150,6 +150,11 @@ export interface Config {
   /** How often `skillmux serve` pulls vault_url, such as "10m". Absent means the server never pulls. */
   vault_pull_interval?: string;
   local_vault_paths: string[];
+  /**
+   * Directories this machine searches for checkouts of the manifest's project `remotes`.
+   * See docs/configuration.md#project-roots.
+   */
+  project_roots?: string[];
   state_dir: string;
   /** Agents this machine syncs skills to. See docs/configuration.md#agents. */
   agents: AgentId[];

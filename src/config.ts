@@ -66,6 +66,11 @@ const configSchema = z.object({
     message: 'vault_pull_interval must be a number plus s, m or h ("30s", "10m", "2h") and at least 10s',
   }).optional(),
   local_vault_paths: z.array(z.string()),
+  project_roots: z.array(
+    z.string().min(1).refine((root) => root.startsWith("/") || root === "~" || root.startsWith("~/"), {
+      message: 'project_roots entries must be absolute or start with "~/"; a relative one would depend on where skillmux runs',
+    }),
+  ),
   state_dir: z.string().min(1),
   agents: z.array(z.enum(SUPPORTED_AGENT_IDS)).default([]),
   recall: z.object({
@@ -168,6 +173,7 @@ const DEFAULTS: Config = {
   },
   vault_path: "~/skills",
   local_vault_paths: [],
+  project_roots: [],
   state_dir: "~/.local/state/skillmux",
   agents: [],
   recall: { k_lexical: 20, k_vector: 20, k_rerank: 10 },

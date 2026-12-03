@@ -211,7 +211,7 @@ agents = ["opencode"]
 [project.none]
 paths = ["/work/none"]
 skills = []
-`);
+`, { projectRoots: [] });
 
   test("syncs one directory per distinct surface of this machine's agents", () => {
     const surfaces = resolveSyncSurfaces(manifest, ["claude-code", "windsurf", "hermes"], {
@@ -251,7 +251,7 @@ skills = []
 paths = ["~/code/repo1", "/work/abs"]
 skills = []
 agents = ["claude-code"]
-`, { home: "/home/test" });
+`, { home: "/home/test", projectRoots: [] });
     const [surface] = resolveSyncSurfaces(tilde, ["claude-code"], { home: "/home/test" });
     expect(surface!.projectGroups.go!.paths).toEqual(["/home/test/code/repo1", "/work/abs"]);
   });
@@ -838,8 +838,8 @@ agents = ["claude-code"]
 `;
 
   test("loadManifest expands ~ once, so no consumer sees a raw ~/ path", () => {
-    expect(loadManifest(toml, { home: "/home/a" }).project!.go!.paths).toEqual(["/home/a/code/repo1", "/work/abs"]);
-    expect(loadManifest(toml, { home: "/home/b" }).project!.go!.paths).toEqual(["/home/b/code/repo1", "/work/abs"]);
+    expect(loadManifest(toml, { home: "/home/a", projectRoots: [] }).project!.go!.paths).toEqual(["/home/a/code/repo1", "/work/abs"]);
+    expect(loadManifest(toml, { home: "/home/b", projectRoots: [] }).project!.go!.paths).toEqual(["/home/b/code/repo1", "/work/abs"]);
   });
 
   test("parseManifest keeps ~, so writing a manifest back does not bake in this machine's home", () => {
@@ -889,11 +889,14 @@ describe("project path summaries", () => {
       `[core]\nskills = []\n\n${paths
         .map((p, i) => `[project.g${i}]\npaths = ${JSON.stringify(p)}\nskills = []\nagents = []\n`)
         .join("\n")}`,
+      { projectRoots: [] },
     );
 
   test("counts the paths that exist on this host", () => {
     const summaries = summarizeProjectPaths(manifest([[import.meta.dir, "/no/such/path"]]));
-    expect(summaries).toEqual([{ group: "g0", configured: 2, present: 1 }]);
+    expect(summaries).toEqual([
+      { group: "g0", configured: 2, present: 1, missing_paths: ["/no/such/path"], missing_remotes: [] },
+    ]);
     expect(everyProjectPathMissing(summaries)).toBe(false);
   });
 

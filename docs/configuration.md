@@ -189,6 +189,39 @@ does with `~/.codex/skills/.system`, `sync` adopts it: it writes the
 unmanaged. It still refuses a directory that is a symlink, and it refuses a
 skill name that is already taken by an entry it does not manage.
 
+## Project roots
+
+`project_roots` lists the directories this machine clones repositories into:
+
+```toml
+project_roots = ["~/code", "~/work"]
+```
+
+A project group in the manifest can name a repository by its git remote
+(`remotes = ["github.com/acme/billing"]`) instead of by path. `sync`, `doctor`
+and `agent rehome` then search these roots for checkouts of that remote, so the
+group follows the repository wherever it is cloned and whatever its directory
+is called. Each machine lists its own roots, because where repositories live is
+a fact about the machine, like [`agents`](#agents).
+
+Each entry is absolute or starts with `~/`. A relative root is refused, since
+it would match different checkouts depending on where skillmux runs.
+
+The search reads each checkout's `.git/config` and runs no git command. It goes
+at most four levels below a root, stops at a checkout (repositories nested in
+another are not found), and skips hidden directories, `node_modules`,
+directories it cannot read, and symlinks below a root. A checkout reached only
+through a symlink is therefore not found; list a root that contains it, or its
+path. Linked worktrees are found like any checkout. A checkout matches when any
+of its remotes does, so a fork with an `upstream` remote also matches the
+upstream repository. Every checkout that matches gets the group's skills, and a
+new pin directory still asks for approval as it does for a path.
+
+The default is no roots, so nothing is searched. When a group this machine
+syncs lists remotes and the machine has no roots, `sync` warns and `doctor`
+says so. `doctor` fails its `project_paths` check only when nothing in the
+manifest resolves, as it does for paths.
+
 ## Local inference
 
 ```toml
@@ -666,6 +699,7 @@ skills = ["csv-formatter"]           # pinned into every configured agent's dire
 
 [project.repo1]
 paths = ["/Users/you/code/repo1"]    # only synced for paths that exist locally
+remotes = ["github.com/you/repo2"]   # optional: checkouts of these found under project_roots
 skills = ["pdf-extractor"]           # must not overlap [core]
 agents = ["claude-code", "codex"]    # which agents see this project's skills; [] means none
 ```
@@ -683,7 +717,8 @@ directory paths.
 - `[project.<group>].agents`: the agents that should see the group's skills. `sync` matches by directory: a machine pins the group into each of its own agent directories that one of these agents reads. A project listing `opencode` therefore also reaches a machine that only runs `hermes`, since both read `~/.agents/skills`. `project init` and `project attach` always write this list, so an empty or missing list means you removed it and the group syncs nowhere.
 - `[project.<group>].paths` can list the same project's checkout on more than one machine (e.g. `["/home/alice/code/repo1", "/Users/alice/code/repo1"]`). `sync` silently skips any entry that doesn't exist on the machine it's running on (see below), so one shared manifest can span machines with different checkout locations without needing per-machine manifests.
 - A `paths` entry that starts with `~` is expanded against the home directory of the machine running `sync`, so `"~/code/repo1"` names the checkout at the same place under each machine's home. One such entry replaces a list of per-machine absolute paths whenever the checkouts sit at the same relative location. The expansion happens once, when the manifest is loaded, so `sync`, `doctor` and `agent rehome` all see the same absolute path. The file itself keeps the `~`, so `skillmux project` and `skillmux core` commands never write one machine's home into a shared manifest.
-- One missing path is normal. If none of the paths in the manifest exist on a machine, `sync` warns and `doctor` fails its `project_paths` check, because that almost always means a wrong path rather than a machine with no checkouts. `doctor` otherwise reports how many of each group's paths are present.
+- `[project.<group>].remotes` (optional) names repositories by git remote, written as `host/owner/name` in lowercase, such as `github.com/klhq/skillmux`. A clone URL becomes that form whether it is written as ssh, https or scp-like, with or without a user, port or `.git`, after the `insteadOf` rules in the checkout's and your global git config are applied, as git applies them. Hosting services whose ssh and https paths differ are mapped to one form: Azure DevOps (`dev.azure.com/org/project/repo`, from `ssh.dev.azure.com/v3/...`, `.../_git/...` and `*.visualstudio.com`), Bitbucket Server (the `scm/` prefix of https paths is dropped), and the `ssh.github.com`, `altssh.gitlab.com` and `altssh.bitbucket.org` ssh hosts. A server reachable under two unrelated host names gives two identities; list both. Each machine finds the checkouts under its own [`project_roots`](#project-roots), so the group survives a renamed directory and a different layout on another machine, and the manifest holds no per-machine path. `paths` and `remotes` add up: a directory that both reach is synced once. Use `paths` for a directory that is not a git checkout or has no remote. `skillmux project add-remote` and `remove-remote` edit this list, and `project init` records a checkout's `origin` remote instead of its path when this machine's project roots reach it. A binary before this field rejects the manifest as having an unknown key; set `requires` to say which version to install.
+- One missing path or remote is normal, since not every repository is cloned on every machine, and a path alone cannot tell a renamed directory from one never cloned. If none of the paths and remotes in the manifest resolve on a machine, `sync` warns and `doctor` fails its `project_paths` check, because that almost always means a wrong path or a missing project root rather than a machine with no checkouts. `doctor` otherwise reports how many of each group's entries resolve, names the ones that do not, and points out listed paths that are checkouts with a remote, since listing the remote instead keeps the group through a rename.
 
 **Pin/unpin without hand-editing.** `skillmux core pin`/`unpin` mutate `[core]` for you, and `skillmux project pin`/`unpin` mutate `[project.*]`, validating with the same rules `sync` enforces (skill must resolve from `vault_path`, no duplicate pins, `[core]` stays under its cap) before writing anything:
 
