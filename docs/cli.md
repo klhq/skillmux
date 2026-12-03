@@ -354,6 +354,9 @@ skillmux project list
 skillmux project show skillmux
 skillmux project add-path skillmux ~/code/skillmux --yes
 skillmux project remove-path skillmux ~/old/skillmux --yes
+skillmux project add-remote skillmux --yes
+skillmux project add-remote skillmux git@github.com:klhq/skillmux.git --yes
+skillmux project remove-remote skillmux github.com/klhq/skillmux --yes
 skillmux project pin skillmux sdd-tdd code-context --yes
 skillmux project unpin skillmux old-skill --yes
 skillmux project attach skillmux --agent claude-code --agent codex --yes
@@ -361,7 +364,13 @@ skillmux project detach skillmux --agent codex --yes
 ```
 
 `add-path` and `remove-path` detect the current Git root when the path is
-omitted. `attach` and `detach` edit `[project.<group>].agents`. On each machine,
+omitted. `add-remote` and `remove-remote` take a remote (`host/owner/name` or a
+clone URL) or a checkout, the current Git root by default, whose `origin`
+remote, or only remote, they use. A group named by remote follows the
+repository through renames and onto machines that clone it elsewhere; see
+[project roots](configuration.md#project-roots). `project init` records a
+checkout by remote instead of path when this machine's `project_roots` reach
+it. `attach` and `detach` edit `[project.<group>].agents`. On each machine,
 `sync` pins the group into every configured agent directory that one of those
 agents reads, matched by directory, so `opencode` and `hermes` reach the same
 `~/.agents/skills`. Mutating commands validate the complete manifest and replace

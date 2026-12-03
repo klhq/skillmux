@@ -78,7 +78,7 @@ describe("a ~ project path reaches every command that reads the manifest", () =>
     const m = machine(tildeManifest());
     const result = await m.run(["doctor", "--json"]);
     const check = JSON.parse(result.stdout).data.checks.find((c: { name: string }) => c.name === "project_paths");
-    expect(check).toEqual({ name: "project_paths", ok: true, detail: "paths present on this host: go 1/1" });
+    expect(check).toEqual({ name: "project_paths", ok: true, detail: "resolved on this host: go 1/1" });
   });
 });
 

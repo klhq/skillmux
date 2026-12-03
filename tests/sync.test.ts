@@ -554,7 +554,7 @@ describe("syncProjectTargets", () => {
     try {
       const manifest = loadManifest(
         `[core]\nskills = []\n\n[project.go]\npaths = ["~/code/repo1"]\nskills = ["go-practice"]\nagents = ["claude-code"]\n`,
-        { home },
+        { home, projectRoots: [] },
       );
       const [surface] = resolveSyncSurfaces(manifest, ["claude-code"], { home });
 

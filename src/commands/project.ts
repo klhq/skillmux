@@ -9,11 +9,13 @@ import {
   planProjectInstructionSetup,
 } from "../init-instructions";
 import {
+  type Manifest,
   parseManifest,
   pinProject,
   unpinProject,
   updateProjectAgents,
   updateProjectPaths,
+  updateProjectRemotes,
   upsertProject,
   validateManifest,
   writeManifestAtomic,
@@ -24,6 +26,7 @@ import {
   type McpRegistrationResult,
 } from "../mcp-registration";
 import { resolveProjectDirectory, suggestProjectName } from "../project-setup";
+import { isGitCheckout, normalizeRemote, preferredRemote, reachableFromRoots } from "../project-remotes";
 import {
   parseCommaList,
   promptMultiSelect,
@@ -148,6 +151,7 @@ export async function runProject(
     const projects = names.map((name) => ({
       name,
       paths: manifest.project?.[name]!.paths ?? [],
+      remotes: manifest.project?.[name]!.remotes ?? [],
       skills: manifest.project?.[name]!.skills ?? [],
       agents: manifest.project?.[name]!.agents ?? [],
     }));
@@ -158,6 +162,7 @@ export async function runProject(
         for (const project of projects) {
           console.log(`${project.name}:`);
           console.log(`  paths: ${project.paths.join(", ") || "(none)"}`);
+          if (project.remotes.length > 0) console.log(`  remotes: ${project.remotes.join(", ")}`);
           console.log(`  skills: ${project.skills.join(", ") || "(none)"}`);
           console.log(`  agents: ${project.agents.join(", ") || "(none)"}`);
         }
@@ -215,6 +220,48 @@ export async function runProject(
       { subcommand: subCommand, group, path: projectPath },
       () => console.log(`${subCommand}: [project.${group}] ${projectPath}`),
     );
+    return;
+  }
+  if (subCommand === "add-remote" || subCommand === "remove-remote") {
+    const usage = `usage: skillmux project ${subCommand} <group> [remote|path] --yes`;
+    const group = args[0];
+    if (!group) throw usageError("missing <group> argument", usage);
+    const target = args[1]?.startsWith("-") ? undefined : args[1];
+    const remote = resolveRemoteArgument(target);
+    const yes = args.includes("--yes");
+    const { config, vaultPath, manifestPath, manifest } = await loadManifestContext();
+    const updated = updateProjectRemotes(manifest, group, subCommand === "add-remote" ? { add: [remote] } : { remove: [remote] });
+    validateManifest(updated, vaultPath, config.local_vault_paths.map(expandHome));
+    const roots = (config.project_roots ?? []).map(expandHome);
+    const notes = [
+      // Without a root to search, the remote matches no checkout on this machine.
+      ...(subCommand === "add-remote" && roots.length === 0
+        ? ['config.toml sets no project_roots, so this machine finds no checkout of it. Add the directories you clone into, such as project_roots = ["~/code"].']
+        : []),
+      ...firstRemoteNotes(manifest, updated),
+    ];
+    const result = { subcommand: subCommand, group, remote, ...(notes.length > 0 ? { notes } : {}) };
+    if (options.dryRun) {
+      emitSuccess({ isJson: options.isJson }, result, () => {
+        console.log(`${subCommand}: [project.${group}] ${remote} ${dryRunTag()}`);
+        for (const note of notes) console.log(`note: ${note}`);
+      });
+      return;
+    }
+    if (
+      !(await confirmIfNeeded({
+        confirmed: yes,
+        isJson: options.isJson,
+        prompt: `${subCommand} ${remote} in [project.${group}]?`,
+        nonInteractiveError: `skillmux project ${subCommand} requires --yes when run non-interactively`,
+      }))
+    )
+      return;
+    writeManifestAtomic(manifestPath, updated);
+    emitSuccess({ isJson: options.isJson }, result, () => {
+      console.log(`${subCommand}: [project.${group}] ${remote}`);
+      for (const note of notes) console.log(`note: ${note}`);
+    });
     return;
   }
   if (subCommand === "pin" || subCommand === "unpin") {
@@ -338,6 +385,8 @@ export async function runProject(
       "show",
       "add-path",
       "remove-path",
+      "add-remote",
+      "remove-remote",
       "pin",
       "unpin",
       "attach",
@@ -405,13 +454,21 @@ export async function runProject(
       "project init needs --agent <id> (no agents are configured in config.toml to default to)",
     );
   }
+  // A checkout this machine's project roots reach is recorded by its remote, which keeps the group
+  // through a rename and on machines that clone it elsewhere. Anything else is recorded by path.
+  const remote =
+    isGitCheckout(request.path) && reachableFromRoots(request.path, (config.project_roots ?? []).map(expandHome))
+      ? preferredRemote(request.path)
+      : null;
   const updated = upsertProject(manifest, {
     name: request.name,
-    paths: [request.path],
+    paths: remote ? [] : [request.path],
+    remotes: remote ? [remote] : [],
     skills: request.skills,
     agents: projectAgents,
   });
   const { notes } = validateManifest(updated, vaultPath, localVaultPaths);
+  notes.push(...firstRemoteNotes(manifest, updated));
 
   // The project-local instruction block only teaches an agent to call
   // resolve_skill/fetch_skill (MCP tools) — write it only for agents that
@@ -429,6 +486,7 @@ export async function runProject(
     mode: "project",
     project: request.name,
     path: request.path,
+    ...(remote ? { remote } : {}),
     skills: request.skills,
     agents: projectAgents,
     sync: request.sync,
@@ -453,6 +511,7 @@ export async function runProject(
         console.log("\nReview");
         console.log(`  project: ${request.name}`);
         console.log(`  path: ${request.path}`);
+        if (remote) console.log(`  recorded by remote: ${remote}`);
         console.log(`  agents: ${projectAgents.join(", ")}`);
         console.log(`  skills: ${request.skills.join(", ") || "(none)"}`);
         console.log(
@@ -536,6 +595,8 @@ export async function runProject(
     },
     () => {
       console.log(`project "${request.name}" ready at ${request.path}`);
+      if (remote) console.log(`  recorded by remote: ${remote}`);
+      for (const note of notes) console.log(`note: ${note}`);
       for (const registration of mcpRegistrations) {
         console.log(
           registration.ok
@@ -545,4 +606,41 @@ export async function runProject(
       }
     },
   );
+}
+
+/**
+ * The remote an add-remote or remove-remote argument names: a clone URL or host/owner/name, or a
+ * checkout directory (the current one when absent), whose origin or only remote is taken.
+ */
+function resolveRemoteArgument(target: string | undefined): string {
+  // A URL or scp-like address is always a remote. A bare host/owner/name could also be a relative
+  // directory, so an existing directory wins.
+  const looksLikeUrl = target !== undefined && (/^[a-z][a-z0-9+.-]*:\/\//i.test(target) || /^[^/\s]+:/.test(target));
+  const isDirectory = target !== undefined && existsSync(expandHome(target)) && lstatSync(expandHome(target)).isDirectory();
+  const asRemote = target && (looksLikeUrl || !isDirectory) ? normalizeRemote(target) : null;
+  if (asRemote) return asRemote;
+  const dir = resolveProjectDirectory(target ? expandHome(target) : undefined);
+  if (!existsSync(dir) || !lstatSync(dir).isDirectory()) {
+    throw new Error(`not a git remote (host/owner/name or a clone URL) or a directory: ${target}`);
+  }
+  if (!isGitCheckout(dir)) throw new Error(`${dir} is not the top of a git checkout`);
+  const remote = preferredRemote(dir);
+  if (!remote) {
+    throw new Error(`${dir} has no remote to use: it needs an "origin" remote or exactly one remote; or pass host/owner/name`);
+  }
+  return remote;
+}
+
+/**
+ * When a manifest gains its first remote, machines on a skillmux without remotes stop reading it.
+ * Say so, since `requires` is what turns their parse error into an upgrade message.
+ */
+function firstRemoteNotes(before: Manifest, after: Manifest): string[] {
+  const hasRemotes = (manifest: Manifest) =>
+    Object.values(manifest.project ?? {}).some((group) => (group.remotes ?? []).length > 0);
+  if (hasRemotes(before) || !hasRemotes(after)) return [];
+  return [
+    "skillmux.toml now lists a project remote. A skillmux from before project remotes rejects it as an unknown key, " +
+      "so upgrade every machine that syncs this vault, and set requires in skillmux.toml to the first release with remotes so older ones say which version they need.",
+  ];
 }

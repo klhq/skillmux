@@ -371,7 +371,7 @@ Setup:
   skillmux project init [path] [--name <group>] [--skill <skill_id>...]
                 [--agent <name>...] [--no-sync]
                 [--interactive|--yes|--dry-run] [--json]
-  skillmux project <list|show|add-path|remove-path|pin|unpin|attach|detach>
+  skillmux project <list|show|add-path|remove-path|add-remote|remove-remote|pin|unpin|attach|detach>
   skillmux agent <list|add|remove|rehome>  (which agents this machine syncs skills to)
   skillmux core <pin|unpin> <skill_id>... [--yes] [--dry-run] [--json]
   skillmux skill list [--placement mcp-only|core|project] [--json]

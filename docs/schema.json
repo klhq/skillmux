@@ -183,6 +183,12 @@
           "items": { "type": "string" },
           "default": []
         },
+        "project_roots": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Directories this machine searches for checkouts of the manifest's project remotes.",
+          "default": []
+        },
         "state_dir": {
           "type": "string",
           "description": "All router writes are confined here (AC9): index SQLite (index.sqlite3), audit SQLite (audit.sqlite3), vector matrix.",

@@ -164,7 +164,7 @@ export async function runAgent(
   if (subCommand === "rehome") {
     const manifestPath = resolveManifestPath(vaultPath);
     if (!manifestPath) throw new Error(`no skillmux.toml found at ${vaultPath}; run skillmux init first`);
-    const manifest = loadManifest(await Bun.file(manifestPath).text());
+    const manifest = loadManifest(await Bun.file(manifestPath).text(), { projectRoots: config.project_roots ?? [] });
     const localVaultPaths = config.local_vault_paths.map(expandHome);
     const plans = [];
     for (const surface of resolveSyncSurfaces(manifest, config.agents)) {

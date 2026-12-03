@@ -140,6 +140,8 @@ usage:
   skillmux project show <group>
   skillmux project add-path <group> [path] --yes
   skillmux project remove-path <group> [path] --yes
+  skillmux project add-remote <group> [remote|path] --yes
+  skillmux project remove-remote <group> [remote|path] --yes
   skillmux project pin <group> <skill_id>... --yes
   skillmux project unpin <group> <skill_id>... --yes
   skillmux project attach <group> --agent <id>... --yes
@@ -149,6 +151,14 @@ A project lists the agents that should see its skills in
 [project.<group>].agents, shared through the vault. On each machine the
 group's skills land in <path>/<dir> for every configured agent directory
 one of those agents reads; a machine without any of them skips the group.
+
+A group names its projects by path, or by git remote (host/owner/name, such
+as github.com/klhq/skillmux). A remote matches every checkout of it found
+under this machine's project_roots in config.toml, so the group survives a
+renamed directory and a different layout on another machine. add-remote takes
+a remote, a clone URL, or a checkout (the current directory by default), whose
+origin remote it records. project init records a checkout's remote instead of
+its path when project_roots reach it.
 
 --register-mcp is the project-local counterpart to "skillmux init
 --register-mcp": only for claude-code (the only agent whose own CLI has a

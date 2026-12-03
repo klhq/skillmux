@@ -6,6 +6,8 @@ import {
   everyProjectPathMissing,
   loadManifest,
   NO_PROJECT_PATHS_MESSAGE,
+  NO_PROJECT_ROOTS_MESSAGE,
+  remotesWithoutRoots,
   summarizeProjectPaths,
   resolveManifestPath,
   resolveSyncSurfaces,
@@ -144,16 +146,23 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
   const manifestPath = resolveManifestPath(vaultPath);
   if (!manifestPath) return { manifestFound: false, notes: [], dirs: [] };
 
-  const manifest = loadManifest(await Bun.file(manifestPath).text());
+  const manifest = loadManifest(await Bun.file(manifestPath).text(), { projectRoots: config.project_roots ?? [] });
   const localVaultPaths = config.local_vault_paths.map(expandHome);
   const { notes } = validateManifest(manifest, vaultPath, localVaultPaths);
   if (config.agents.length === 0) notes.push(NO_AGENTS_NOTE);
   for (const note of notes) log(`${cyan("note:")} ${note}`);
-  // Sync would otherwise finish "successfully" having touched no project at all.
-  if (everyProjectPathMissing(summarizeProjectPaths(manifest))) warnLine(NO_PROJECT_PATHS_MESSAGE);
+  const surfaces = resolveSyncSurfaces(manifest, config.agents);
+  // Remotes this machine syncs can match nothing without a root to search. Groups for agents this
+  // machine does not run are none of its business.
+  if (remotesWithoutRoots(manifest, surfaces.flatMap((surface) => Object.keys(surface.projectGroups)))) {
+    warnLine(NO_PROJECT_ROOTS_MESSAGE);
+  } else if (everyProjectPathMissing(summarizeProjectPaths(manifest))) {
+    // Sync would otherwise finish "successfully" having touched no project at all.
+    warnLine(NO_PROJECT_PATHS_MESSAGE);
+  }
 
   const summaries: SyncDirSummary[] = [];
-  for (const surface of resolveSyncSurfaces(manifest, config.agents)) {
+  for (const surface of surfaces) {
     const name = label(surface.dir, surface.agents);
 
     if (restoreMonolith) {

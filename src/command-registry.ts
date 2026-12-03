@@ -118,9 +118,9 @@ const COMMAND_TABLE = [
   },
   {
     name: "project",
-    writes: ["init", "pin", "unpin", "add-path", "remove-path", "attach", "detach"],
+    writes: ["init", "pin", "unpin", "add-path", "remove-path", "add-remote", "remove-remote", "attach", "detach"],
     description: "Configure project-scoped skills",
-    subcommands: ["init", "list", "show", "add-path", "remove-path", "pin", "unpin", "attach", "detach"],
+    subcommands: ["init", "list", "show", "add-path", "remove-path", "add-remote", "remove-remote", "pin", "unpin", "attach", "detach"],
     contextSupport: "local-only",
     localOnlyReason: "native-delivery",
     dockerHostOnly: true,
