@@ -228,10 +228,11 @@ async function runIndex(): Promise<void> {
   try {
     const backfilled = await backfillEmbeddings();
     console.log(`embeddings: ${backfilled} backfilled`);
-  } catch {
-    console.log(
-      "embeddings: skipped (endpoint unreachable; lexical-only recall until next index)",
-    );
+  } catch (error) {
+    // Say what failed. A missing native module or a bad dimension would otherwise read as an
+    // unreachable endpoint, and recall would drop to the lexical lane with the wrong lead.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.log(`embeddings: skipped (${reason}; lexical-only recall until next index)`);
   }
 }
 
