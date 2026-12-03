@@ -4,6 +4,7 @@ import {
   computeStats,
   decodeFetchRow,
   earlierResolveIds,
+  type RawFetchRow,
   parseAuditCandidates,
   parseSince,
   queryAuditRows,
@@ -71,7 +72,7 @@ export function readAuditExport(db: Database, sinceIso: string | null, now: Date
         `SELECT id, ts, skill_id, request_id, resolve_audit_id, rank_at_resolve, ${projectColumn(db, "fetch")} ` +
           "FROM fetch WHERE ts >= ? ORDER BY id ASC",
       )
-      .all(lowerBound) as (FetchAuditRow & { project: string | null })[]
+      .all(lowerBound) as RawFetchRow[]
   ).map(decodeFetchRow);
   const file_fetches = db
     .query(
@@ -122,10 +123,13 @@ export function serializeAuditExport(data: AuditExport): string {
         candidates: row.candidates,
         latency_ms: row.latency_ms,
         project: row.project ?? null,
+        project_source: row.project_source ?? null,
       }),
     );
   }
-  for (const row of data.fetches) lines.push(JSON.stringify({ kind: "fetch", ...row, project: row.project ?? null }));
+  for (const row of data.fetches) {
+    lines.push(JSON.stringify({ kind: "fetch", ...row, project: row.project ?? null, project_source: row.project_source ?? null }));
+  }
   for (const row of data.file_fetches) lines.push(JSON.stringify({ kind: "file_fetch", ...row }));
   return lines.join("\n") + "\n";
 }
@@ -160,6 +164,16 @@ function requireFields(
   for (const [field, check] of Object.entries(checks)) {
     if (!check(record[field])) throw new ExportParseError(line, `invalid or missing "${field}"`);
   }
+}
+
+/**
+ * An export's project_source: absent or null in older exports. A string this version does not
+ * know (a source added later) reads as unknown, as it does from the database; any other type is invalid.
+ */
+function projectSourceField(line: number, value: unknown): "connection" | "argument" | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new ExportParseError(line, `invalid "project_source"`);
+  return value === "connection" || value === "argument" ? value : undefined;
 }
 
 /** Parses and validates an export file. Throws with the offending line number. */
@@ -239,7 +253,11 @@ export function parseAuditExport(text: string): AuditExport {
         if (r.degradation_reason !== null) row.degradation_reason = r.degradation_reason as AuditRow["degradation_reason"];
         // Exports written before project attribution have no project field.
         if (r.project !== undefined && !isNullableString(r.project)) throw new ExportParseError(lineNo, `invalid "project"`);
-        if (typeof r.project === "string") row.project = r.project;
+        if (typeof r.project === "string") {
+          row.project = r.project;
+          const source = projectSourceField(lineNo, r.project_source);
+          if (source) row.project_source = source;
+        }
         resolves.push(row);
         break;
       }
@@ -253,6 +271,7 @@ export function parseAuditExport(text: string): AuditExport {
           rank_at_resolve: isNullableInteger,
         });
         if (r.project !== undefined && !isNullableString(r.project)) throw new ExportParseError(lineNo, `invalid "project"`);
+        const fetchSource = typeof r.project === "string" ? projectSourceField(lineNo, r.project_source) : undefined;
         fetches.push({
           id: r.id as number,
           ts: r.ts as string,
@@ -261,6 +280,7 @@ export function parseAuditExport(text: string): AuditExport {
           resolve_audit_id: r.resolve_audit_id as number | null,
           rank_at_resolve: r.rank_at_resolve as number | null,
           ...(typeof r.project === "string" ? { project: r.project } : {}),
+          ...(fetchSource ? { project_source: fetchSource } : {}),
         });
         break;
       case "file_fetch":

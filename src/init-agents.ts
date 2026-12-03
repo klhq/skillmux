@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { PROJECT_ENV, PROJECT_HEADER_NAME } from "./project-label";
 import { homeDirectory } from "./config";
 import { join } from "node:path";
 import { isAgentId, SUPPORTED_AGENT_IDS, type AgentId } from "./agent-ids";
@@ -23,8 +24,11 @@ export type McpRegistrationScope = "user" | "project";
 
 export interface McpRegistrationCommand {
   command: string;
-  /** Returns undefined when this agent's CLI has no way to register at the requested scope. */
-  buildArgs: (scope: McpRegistrationScope, remote?: McpRemote) => string[] | undefined;
+  /**
+   * Returns undefined when this agent's CLI has no way to register at the requested scope.
+   * `projectLabel`, for a project-scoped local server, labels every call with the project.
+   */
+  buildArgs: (scope: McpRegistrationScope, remote?: McpRemote, projectLabel?: string) => string[] | undefined;
 }
 
 interface AgentPathOptions {
@@ -109,15 +113,18 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
       // option, so that's what a project-scoped registration means here.
       // For a remote endpoint the header option is variadic, so it has to come
       // after the name and URL or it would take them as header values.
-      buildArgs: (scope, remote) => {
+      // --env is variadic too, so it also follows the name.
+      buildArgs: (scope, remote, projectLabel) => {
         const claudeScope = scope === "project" ? "project" : "user";
         if (remote) {
           return [
             "mcp", "add", "--transport", "http", "-s", claudeScope, "skillmux", remote.url,
             ...(remote.tokenEnv ? ["-H", `Authorization: ${remoteAuthorizationHeader(remote.tokenEnv)}`] : []),
+            ...(scope === "project" && projectLabel ? ["-H", `${PROJECT_HEADER_NAME}: ${projectLabel}`] : []),
           ];
         }
-        return ["mcp", "add", "-s", claudeScope, "skillmux", "--", "skillmux", "serve"];
+        const label = scope === "project" && projectLabel ? ["-e", `${PROJECT_ENV}=${projectLabel}`] : [];
+        return ["mcp", "add", "-s", claudeScope, "skillmux", ...label, "--", "skillmux", "serve"];
       },
     },
   },

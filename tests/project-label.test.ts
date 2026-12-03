@@ -57,7 +57,7 @@ describe("usage by project", () => {
       const fromExport = statsFromExport(parseAuditExport(serializeAuditExport(readAuditExport(db, fetchTs))), "1d");
       db.close();
       for (const stats of [fromDb, fromExport]) {
-        expect(stats.projects).toEqual([{ project: "api", resolves: 0, fetches: 1, skills: [{ skill_id: "sql", fetch_count: 1 }] }]);
+        expect(stats.projects).toEqual([{ project: "api", resolves: 0, fetches: 1, skills: [{ skill_id: "sql", fetch_count: 1 }], label_sources: { connection: 0, argument: 0, inherited: 1, unknown: 0 } }]);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -75,13 +75,13 @@ describe("usage by project", () => {
       fetchOf(6, "named", null, "web"),
     ];
     expect(usageByProject(rows, fetches)).toEqual([
-      { project: "api", resolves: 2, fetches: 3, skills: [{ skill_id: "sql", fetch_count: 2 }, { skill_id: "docker", fetch_count: 1 }] },
-      { project: "web", resolves: 1, fetches: 2, skills: [{ skill_id: "a11y", fetch_count: 1 }, { skill_id: "named", fetch_count: 1 }] },
-      { project: null, resolves: 1, fetches: 1, skills: [{ skill_id: "lone", fetch_count: 1 }] },
+      { project: "api", resolves: 2, fetches: 3, skills: [{ skill_id: "sql", fetch_count: 2 }, { skill_id: "docker", fetch_count: 1 }], label_sources: { connection: 0, argument: 0, inherited: 2, unknown: 3 } },
+      { project: "web", resolves: 1, fetches: 2, skills: [{ skill_id: "a11y", fetch_count: 1 }, { skill_id: "named", fetch_count: 1 }], label_sources: { connection: 0, argument: 0, inherited: 1, unknown: 2 } },
+      { project: null, resolves: 1, fetches: 1, skills: [{ skill_id: "lone", fetch_count: 1 }], label_sources: { connection: 0, argument: 0, inherited: 0, unknown: 0 } },
     ]);
     const text = renderProjectsText(computeStats(rows, since, until, fetches));
     expect(text).toContain("projects: 2 (attributed 3 of 4 resolves, 5 of 6 fetches)");
-    expect(text).toMatch(/api +resolves 2 +fetches 3 +fetched: sql \(2\), docker \(1\)/);
+    expect(text).toMatch(/api +resolves 2 +fetches 3 +labels: inherited 2, unknown 3 +fetched: sql \(2\), docker \(1\)/);
     expect(text).toMatch(/\(unattributed\) +resolves 1 +fetches 1/);
   });
 
@@ -111,7 +111,9 @@ describe("project column on older logs and exports", () => {
       const stats = getStats(readOnly, "1d");
       const exported = readAuditExport(readOnly, null);
       readOnly.close();
-      expect(stats.projects).toEqual([{ project: null, resolves: 1, fetches: 1, skills: [{ skill_id: "sql", fetch_count: 1 }] }]);
+      expect(stats.projects).toEqual([
+        { project: null, resolves: 1, fetches: 1, skills: [{ skill_id: "sql", fetch_count: 1 }], label_sources: { connection: 0, argument: 0, inherited: 0, unknown: 0 } },
+      ]);
       expect(exported.fetches[0]).not.toHaveProperty("project");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -123,14 +125,22 @@ describe("project column on older logs and exports", () => {
     try {
       const db = openAudit(dir);
       const ts = new Date().toISOString();
-      insertAudit(db, { ts, query: "q", retrieval: "lexical", candidates: [], latency_ms: 1, project: "api" });
-      insertFetch(db, { ts, skill_id: "sql", resolve_audit_id: 1, project: "web" });
+      insertAudit(db, { ts, query: "q", retrieval: "lexical", candidates: [], latency_ms: 1, project: "api", project_source: "connection" });
+      insertFetch(db, { ts, skill_id: "sql", resolve_audit_id: 1, project: "web", project_source: "argument" });
       const text = serializeAuditExport(readAuditExport(db, null));
       db.close();
 
       const parsed = parseAuditExport(text);
       expect(parsed.resolves[0]!.project).toBe("api");
       expect(parsed.fetches[0]!.project).toBe("web");
+      expect(parsed.resolves[0]!.project_source).toBe("connection");
+      expect(parsed.fetches[0]!.project_source).toBe("argument");
+      expect(statsFromExport(parsed, "1d").projects![0]!.label_sources).toEqual({ connection: 1, argument: 0, inherited: 0, unknown: 0 });
+      // A source a later version adds reads as unknown, as it does from the database.
+      expect(parseAuditExport(text.replace('"project_source":"connection"', '"project_source":"gateway"')).resolves[0]!.project_source).toBeUndefined();
+      expect(() => parseAuditExport(text.replace('"project_source":"connection"', '"project_source":7'))).toThrow(
+        'invalid "project_source"',
+      );
       expect(statsFromExport(parsed, "1d").projects!.map((usage) => usage.project)).toEqual(["api", "web"]);
 
       const older = text

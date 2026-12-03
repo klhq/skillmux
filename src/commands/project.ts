@@ -1,6 +1,7 @@
 import { unknownOptionError, usageError } from "../arg-errors";
 import { existsSync, lstatSync } from "node:fs";
 import { basename } from "node:path";
+import { normalizeProjectLabel } from "../project-label";
 import { expandHome } from "../config";
 import { isAgentId, planAgentSurfaces, SUPPORTED_AGENT_IDS, type AgentId } from "../init-agents";
 import {
@@ -512,7 +513,12 @@ export async function runProject(
   if (request.registerMcp) {
     for (const agent of registrableAgents) {
       mcpRegistrations.push(
-        await registerMcpServer(agent, { scope: "project", cwd: request.path }),
+        await registerMcpServer(agent, {
+          scope: "project",
+          cwd: request.path,
+          // The directory name, as an agent would send it, so both sources name the project alike.
+          projectLabel: normalizeProjectLabel(basename(request.path)) ?? undefined,
+        }),
       );
     }
   }

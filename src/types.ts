@@ -193,6 +193,8 @@ export interface ResolveSkillInput {
   forceLexical?: boolean;
   /** The caller's project, as sent; normalized before it is recorded. */
   project?: string;
+  /** The project label set on the connection, which wins over `project`. */
+  connection_project?: string;
 }
 
 export interface FetchSkillInput {
@@ -202,6 +204,8 @@ export interface FetchSkillInput {
   parent_fetch_id?: number;
   /** The caller's project, as sent; normalized before it is recorded. */
   project?: string;
+  /** The project label set on the connection, which wins over `project`. */
+  connection_project?: string;
 }
 
 export interface FetchSkillResult {
@@ -245,6 +249,8 @@ export interface AuditRow {
   latency_ms: number;
   /** Normalized project label the caller sent. Absent when it sent none. */
   project?: string;
+  /** Where `project` came from. Absent with it, and on rows recorded before sources existed. */
+  project_source?: "connection" | "argument";
 }
 
 export interface FetchAuditRow {
@@ -259,6 +265,8 @@ export interface FetchAuditRow {
   rank_at_resolve: number | null;
   /** Normalized project label the caller sent with the fetch. Absent when it sent none. */
   project?: string;
+  /** Where `project` came from. Absent with it, and on rows recorded before sources existed. */
+  project_source?: "connection" | "argument";
 }
 
 export type EmbeddingRole = "query" | "document";

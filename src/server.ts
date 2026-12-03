@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { PROJECT_ENV, projectFromRequest } from "./project-label";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
@@ -155,7 +156,13 @@ const TOOLS_LIST_TTL_MS = 3_600_000;
  * cheap and side-effect-free: runtime state (index, embedder, audit DB) lives
  * in router-core, not here.
  */
-export function createMcpServer(options: { onToolCall?: (tool: string) => void } = {}): McpServer {
+export function createMcpServer(
+  options: {
+    onToolCall?: (tool: string) => void;
+    /** The project label set on the connection: a request header or URL parameter, or the stdio environment. */
+    connectionProject?: string;
+  } = {},
+): McpServer {
   const server = new McpServer(
     { name: "skillmux", version: packageJson.version },
     {
@@ -179,7 +186,7 @@ export function createMcpServer(options: { onToolCall?: (tool: string) => void }
       options.onToolCall?.(RESOLVE_SKILL_TOOL.name);
       const startTime = performance.now();
       try {
-        const result = await resolveSkill({ query, top_k, project });
+        const result = await resolveSkill({ query, top_k, project, connection_project: options.connectionProject });
         const duration = (performance.now() - startTime) / 1000;
         metricsRegistry.recordResolveLatencySeconds(duration);
         metricsRegistry.recordResolveResult(result.candidates.length);
@@ -208,7 +215,14 @@ export function createMcpServer(options: { onToolCall?: (tool: string) => void }
     async ({ skill_id, request_id, path, parent_fetch_id, project }) => {
       options.onToolCall?.(FETCH_SKILL_TOOL.name);
       try {
-        const result = await fetchSkill({ skill_id, request_id, path, parent_fetch_id, project });
+        const result = await fetchSkill({
+          skill_id,
+          request_id,
+          path,
+          parent_fetch_id,
+          project,
+          connection_project: options.connectionProject,
+        });
         const { body, correlation, ...meta } = result;
         if (correlation) metricsRegistry.recordFetch(correlation);
         return {
@@ -462,7 +476,7 @@ export async function startServer(opts?: {
                 "Access-Control-Allow-Origin": allowOriginHeader,
                 "Access-Control-Allow-Methods": "POST, OPTIONS",
                 "Access-Control-Allow-Headers":
-                  "Content-Type, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name",
+                  "Content-Type, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, X-Skillmux-Project",
               },
             });
           }
@@ -1016,7 +1030,8 @@ export async function startServer(opts?: {
   if (transportType === "http") {
     // The handler applies its own body cap (4 MiB by default); keep it equal
     // to Bun.serve's above.
-    const mcpHandler = createMcpHandler(() => createMcpServer(), {
+    // One server instance per request, so each takes the project label its request carries.
+    const mcpHandler = createMcpHandler((ctx) => createMcpServer({ connectionProject: projectFromRequest(ctx.requestInfo) }), {
       maxRequestBodySize: maxBodyBytes,
       onerror: (err) => console.error(...redactedErrorLog("skillmux mcp error:", err, redact)),
     });
@@ -1048,7 +1063,9 @@ export async function startServer(opts?: {
   } else {
     // The http transport counts requests at the HTTP layer. stdio has no such layer, so the
     // tool calls are counted here and /metrics on the management port still shows traffic.
-    const stdio = serveStdio(() => createMcpServer({ onToolCall: (tool) => metricsRegistry.recordRequest(tool) }), {
+    // A stdio server serves one client, so a label in its environment applies to every call.
+    const connectionProject = process.env[PROJECT_ENV];
+    const stdio = serveStdio(() => createMcpServer({ onToolCall: (tool) => metricsRegistry.recordRequest(tool), connectionProject }), {
       onerror: (err) => console.error(...redactedErrorLog("skillmux mcp error:", err, redact)),
     });
     let stopped = false;

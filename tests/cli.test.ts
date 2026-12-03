@@ -2477,7 +2477,7 @@ describe("skillmux report CLI", () => {
       const human = await runCli("report", "--db", path, "--since", "1d", "--by-project");
       expect(human.exitCode).toBe(0);
       expect(human.stdout).toContain("projects: 1 (attributed 1 of 2 resolves, 1 of 1 fetches)");
-      expect(human.stdout).toMatch(/api +resolves 1 +fetches 1 +fetched: sql \(1\)/);
+      expect(human.stdout).toMatch(/api +resolves 1 +fetches 1 +labels: inherited 1, unknown 1 +fetched: sql \(1\)/);
 
       const json = await runCli("report", "--db", path, "--since", "1d", "--json");
       expect(JSON.parse(json.stdout).data.projects.map((usage: { project: string | null }) => usage.project)).toEqual(["api", null]);

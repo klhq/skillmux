@@ -342,6 +342,10 @@ registration `skillmux init` makes. Same instruction-writing rule as `init`:
 a project-root `CLAUDE.md` is written only for an agent actually getting
 registered this run, never unconditionally. Guided mode asks before
 registering, when the selected agents include one that supports it.
+For Claude Code the registration sets `SKILLMUX_PROJECT` to the project
+directory's name, so `report --by-project` attributes the project's calls
+without relying on the model to name it. An existing `skillmux` entry is not
+replaced; the error says how to remove it and register again.
 
 Direct project commands support later maintenance:
 
