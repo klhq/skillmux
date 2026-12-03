@@ -95,6 +95,14 @@ export interface VaultPushResponse {
   findings: ScanFinding[];
 }
 
+export interface RouteProbe {
+  status: number;
+  headers: Headers;
+  data: any;
+  /** Set for a 401 or 403: the server's message and what to fix. */
+  refusal: string | null;
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   return (
     hostname === "localhost" ||
@@ -312,30 +320,45 @@ export class RemoteAdapter implements ContextAdapter {
   }
 
   private async fetchJson(path: string, options: RequestInit = {}): Promise<{ status: number; headers: Headers; data: any }> {
+    const result = await this.probe(path, options);
+    if (result.refusal) {
+      throw new CliError(`Remote server rejected the request (${result.status}): ${result.refusal}`, 3);
+    }
+    return result;
+  }
+
+  /**
+   * Requests a route and reports a 401 or 403 instead of throwing, so `doctor` can check
+   * each tier on its own. `refusal` carries the server's message and what to fix. Only a
+   * server that cannot be reached throws.
+   */
+  async probe(path: string, options: RequestInit = {}): Promise<RouteProbe> {
     const url = `${this.serverUrl}${path}`;
     const headers = new Headers(options.headers);
     for (const [k, v] of Object.entries(this.getAuthHeader())) {
       headers.set(k, v);
     }
 
+    let res: Response;
+    let text: string;
     try {
-      const res = await fetch(url, { ...options, headers });
-      const text = await res.text();
-      let data: any = text;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        // text
-      }
-      if (res.status === 401 || res.status === 403) {
-        const message = typeof data === "object" && data ? data.message || data.error || data : data;
-        throw new CliError(`Remote server rejected the request (${res.status}): ${String(message).replace(/\.$/, "")}.${this.refusalHint(path, res.status, message)}`, 3);
-      }
-      return { status: res.status, headers: res.headers, data };
+      res = await fetch(url, { ...options, headers });
+      text = await res.text();
     } catch (err: any) {
-      if (err instanceof CliError) throw err;
       throw new CliError(`Failed to reach remote server "${this.serverUrl}": ${err.message}`, 3);
     }
+    let data: any = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // text
+    }
+    let refusal: string | null = null;
+    if (res.status === 401 || res.status === 403) {
+      const message = typeof data === "object" && data ? data.message || data.error || data : data;
+      refusal = `${String(message).replace(/\.$/, "")}.${this.refusalHint(path, res.status, message)}`;
+    }
+    return { status: res.status, headers: res.headers, data, refusal };
   }
 
   async getCapabilities(): Promise<Capabilities> {

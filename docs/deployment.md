@@ -215,13 +215,8 @@ names the variable that holds the admin token (`SKILLMUX_ADMIN_TOKEN` by
 default). The admin token passes every route on the port, so the context below
 needs nothing else, while the agents' server token stays out of `/admin/v1/*`.
 
-Publish the port from the container, then point a context at it:
-
-```sh
-skillmux context add gateway --server http://gateway.internal:4317 --token-env SKILLMUX_ADMIN_TOKEN
-skillmux --context gateway report --since 7d
-skillmux --context gateway doctor
-```
+The [gateway example](#example-a-stdio-server-behind-a-gateway) below
+publishes the port from the container and points a context at it.
 
 The server writes the bound address to stderr at startup, which is where to
 find the port after `--management-port 0`. The port lives as long as the stdio
@@ -239,6 +234,69 @@ transport also counts protocol requests such as `tools/list`.
 and keeps its original surface of `/health` and `/stats`, so upgrading does not
 open the admin API on a port that was read-only. Switch to `--management-port`
 to get the rest.
+
+A stdio server with no management port has no route to check from outside.
+`doctor` and the remote commands cannot reach it, and only
+[an audit export](#reading-audit-data-from-a-stdio-deployment) shows what it
+answered.
+
+### Example: a stdio server behind a gateway
+
+An MCP gateway forwards the MCP protocol only. Management goes straight to
+skillmux on its management port, published next to the gateway. Launch
+commands and port publishing belong to the gateway, so the format below is an
+example; most gateways take an `mcpServers` entry of this shape:
+
+```json
+{
+  "mcpServers": {
+    "skillmux": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm", "--no-healthcheck",
+        "-p", "4317:4317",
+        "-v", "/srv/skills:/vault:ro",
+        "-v", "skillmux-data:/data",
+        "-e", "SKILLMUX_HTTP_AUTH_ENABLED=true",
+        "-e", "SKILLMUX_AUTH_TOKEN",
+        "-e", "SKILLMUX_HTTP_ADMIN_ENABLED=true",
+        "-e", "SKILLMUX_ADMIN_TOKEN",
+        "ghcr.io/klhq/skillmux:latest",
+        "serve", "--transport", "stdio", "--management-port", "4317"
+      ]
+    }
+  }
+}
+```
+
+The container binds `0.0.0.0`, so `SKILLMUX_HTTP_AUTH_ENABLED=true` is
+required. `-e NAME` with no value passes the variable through from the
+gateway's own environment, which holds both tokens. On this port the server
+token guards `/stats` and `/status`. Agents reach MCP through the gateway and
+its own authentication, so they never need either token.
+
+On a workstation, hold only the admin token and point a context at the port:
+
+```sh
+skillmux context add gateway --server http://gateway.internal:4317 --token-env SKILLMUX_ADMIN_TOKEN
+skillmux --context gateway doctor
+skillmux --context gateway report --since 7d
+```
+
+`doctor` checks each route tier on its own line:
+
+```text
+server: http://gateway.internal:4317
+open: ok - /health/ready answered.
+server token: ok - /status answered.
+admin: ok - /admin/v1/config answered.
+version: 1.21.0 (this client: 1.21.0)
+```
+
+Use `http://` only on a private network. A non-loopback `http://` target also
+needs `--allow-insecure`; prefer TLS in front of the port when it crosses
+machines. The port lives as long as the container, so it disappears whenever
+the gateway stops skillmux.
 
 ### Reading audit data from a stdio deployment
 
@@ -283,7 +341,7 @@ deployment rarely needs `audit prune` at all.
 
 ## HTTP surfaces
 
-The shared server exposes two distinct HTTP surfaces:
+The shared server exposes three route tiers:
 
 | Surface | User | Token | Purpose |
 | --- | --- | --- | --- |
@@ -455,9 +513,10 @@ skillmux --context prod doctor
 ```
 
 The context stores the token environment variable name. Export its value in
-the shell before running admin commands. This token is separate from the MCP
-token configured with `server.auth_token_env`; it does not authenticate MCP
-clients.
+the shell before running admin commands. Keep it separate from the server token
+configured with `server.auth_token_env`, which every agent holds. The admin
+token also passes the routes the server token opens, so this one variable is
+enough for every command.
 
 Enable the admin API and use a separate admin token in server configuration.
 Read [CLI reference](cli.md#administrative-http-api-adminv1) for routes and
@@ -468,12 +527,33 @@ Read [CLI reference](cli.md#administrative-http-api-adminv1) for routes and
 The CLI that syncs pins and the server that answers `resolve_skill` are separate
 installs and can run different versions and different retrieval settings. A
 shortlist then depends on which side answered. `skillmux --context prod doctor`
-prints the server version beside the client's and warns when they differ by a
-minor version or more. It also compares `output.top_k`, `output.max_top_k`, the
-`recall` limits and the embedding and reranker models, and prints each
-difference. The settings comparison needs the admin API. Endpoints and tokens
-are not compared, because they legitimately differ between a workstation and a
-server.
+checks the three route tiers one at a time and prints a line for each:
+
+- `open` reads `/health/ready`, which needs no token.
+- `server token` reads `/status`, which the server token or the admin token
+  passes.
+- `admin` reads `/admin/v1/config`, which only the admin token passes.
+
+A refused tier names the token it wants and the context variable that was empty
+or not accepted, and the other tiers still run. `doctor` exits with status 1
+when the open tier fails or the context cannot read `/status`. A refusal from
+the admin API is reported but is not a failure, since a context that holds the
+server token is meant to be refused there.
+
+`doctor` prints the server version beside the client's and warns when they
+differ by a minor version or more. `/health/ready` is enough for the version,
+so the check works without a token. `doctor` also compares `output.top_k`,
+`output.max_top_k`, the `recall` limits and the embedding and reranker models
+the server runs, which `/status` reports. Against a server older than `/status`
+it reads them from the admin API instead. Endpoints and tokens are not compared,
+because they legitimately differ between a workstation and a server.
+
+How loudly a settings difference is reported depends on whether this machine
+answers queries itself. When the local audit log shows a query in the last 7
+days, local routing and the server can return different shortlists, and each
+difference is a `warning`. Otherwise only the server's settings shape a
+shortlist, and each difference is `info`. The version comparison applies
+either way, because the client's pins come from the same release line.
 
 A server built from a pinned source commit, for example inside another
 service's container, does not follow the client's upgrades. Give it its own
