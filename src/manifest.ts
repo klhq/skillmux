@@ -1,7 +1,8 @@
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { expandHome } from "./config";
+import { expandHome, expandHomeFrom } from "./config";
 import {
   planAgentSurfaces,
   SUPPORTED_AGENT_IDS,
@@ -69,9 +70,14 @@ export function resolveSyncSurfaces(
   agents: readonly string[],
   options: { home?: string; codexHome?: string } = {},
 ): SyncSurface[] {
+  // Expand a leading ~ here, once, so every consumer of a surface (sync's
+  // approval gate, syncProjectTargets, doctor's drift check, agent rehome)
+  // sees the same absolute path. One "~/code/repo1" entry then serves every
+  // machine that keeps the checkout at that place under its home.
+  const home = options.home ?? homedir();
   const groups = Object.entries(manifest.project ?? {}).map(([name, group]) => ({
     name,
-    group,
+    group: { ...group, paths: group.paths.map((path) => expandHomeFrom(path, home)) },
     dirs: new Set(planAgentSurfaces(group.agents, options).surfaces.map((surface) => surface.path)),
   }));
   return planAgentSurfaces(agents, options).surfaces.map((surface) => ({

@@ -237,6 +237,20 @@ skills = []
   test("a machine with no agents syncs nothing", () => {
     expect(resolveSyncSurfaces(manifest, [], { home: "/home/test" })).toEqual([]);
   });
+
+  test("expands a leading ~ in project paths against this machine's home", () => {
+    const tilde = parseManifest(`
+[core]
+skills = []
+
+[project.go]
+paths = ["~/code/repo1", "/work/abs"]
+skills = []
+agents = ["claude-code"]
+`);
+    const [surface] = resolveSyncSurfaces(tilde, ["claude-code"], { home: "/home/test" });
+    expect(surface!.projectGroups.go!.paths).toEqual(["/home/test/code/repo1", "/work/abs"]);
+  });
 });
 
 describe("pinCore", () => {
