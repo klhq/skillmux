@@ -288,29 +288,26 @@ export function unpinCore(manifest: Manifest, skillId: string): Manifest {
   return { ...manifest, core: { ...manifest.core, skills: manifest.core.skills.filter((id) => id !== skillId) } };
 }
 
-export function pinProject(manifest: Manifest, skillId: string, group: string, paths?: string[]): Manifest {
-  if (!groupNameSchema.safeParse(group).success) {
-    throw new Error(`invalid group name "${group}" — must match /^[a-z][a-z0-9_-]*$/ (max 64 chars)`);
-  }
+function invalidGroupNameError(group: string): Error {
+  return new Error(`invalid group name "${group}" — must match /^[a-z][a-z0-9_-]*$/ (max 64 chars)`);
+}
+
+/**
+ * A group that does not exist yet can only be created by project init, so say so. A name init
+ * would refuse gets that complaint instead of a suggestion that cannot work.
+ */
+export function missingGroupError(group: string): Error {
+  if (!groupNameSchema.safeParse(group).success) return invalidGroupNameError(group);
+  return new Error(
+    `[project.${group}] does not exist; create it with "skillmux project init <path> --name ${group}"`,
+  );
+}
+
+/** Adds a skill to an existing group. Only project init creates one. */
+export function pinProject(manifest: Manifest, skillId: string, group: string): Manifest {
+  if (!groupNameSchema.safeParse(group).success) throw invalidGroupNameError(group);
   const existingGroup = manifest.project?.[group];
-
-  if (!existingGroup) {
-    if (!paths || paths.length === 0) {
-      throw new Error(`group "${group}" does not exist — pass --path <path> at least once to create it`);
-    }
-    const existing = findExistingPin(manifest, skillId);
-    if (existing) {
-      throw new Error(`skill "${skillId}" already pinned in ${existing}`);
-    }
-    return {
-      ...manifest,
-      project: { ...manifest.project, [group]: { paths, skills: [skillId], agents: [] } },
-    };
-  }
-
-  if (paths && paths.length > 0) {
-    throw new Error(`group "${group}" already exists — --path is only used when creating a new group`);
-  }
+  if (!existingGroup) throw missingGroupError(group);
   const existing = findExistingPin(manifest, skillId);
   if (existing) {
     throw new Error(`skill "${skillId}" already pinned in ${existing}`);
@@ -324,7 +321,7 @@ export function pinProject(manifest: Manifest, skillId: string, group: string, p
 export function unpinProject(manifest: Manifest, skillId: string, group: string): Manifest {
   const existingGroup = manifest.project?.[group];
   if (!existingGroup) {
-    throw new Error(`[project.${group}] does not exist`);
+    throw missingGroupError(group);
   }
   if (!existingGroup.skills.includes(skillId)) {
     throw new Error(`skill "${skillId}" is not pinned in [project.${group}]`);
@@ -383,7 +380,7 @@ export function updateProjectPaths(
   changes: { add?: string[]; remove?: string[] },
 ): Manifest {
   const existingGroup = manifest.project?.[group];
-  if (!existingGroup) throw new Error(`[project.${group}] does not exist`);
+  if (!existingGroup) throw missingGroupError(group);
   const removed = new Set(changes.remove ?? []);
   const paths = [...new Set([...existingGroup.paths, ...(changes.add ?? [])])]
     .filter((path) => !removed.has(path));
@@ -402,7 +399,7 @@ export function updateProjectRemotes(
   changes: { add?: string[]; remove?: string[] },
 ): Manifest {
   const existingGroup = manifest.project?.[group];
-  if (!existingGroup) throw new Error(`[project.${group}] does not exist`);
+  if (!existingGroup) throw missingGroupError(group);
   for (const remote of changes.remove ?? []) {
     if (!(existingGroup.remotes ?? []).includes(remote)) throw new Error(`${remote} is not in [project.${group}].remotes`);
   }
@@ -424,7 +421,7 @@ export function updateProjectAgents(
   changes: { attach?: AgentId[]; detach?: AgentId[] },
 ): Manifest {
   const existingGroup = manifest.project?.[group];
-  if (!existingGroup) throw new Error(`[project.${group}] does not exist`);
+  if (!existingGroup) throw missingGroupError(group);
   const detach = new Set(changes.detach ?? []);
   const agents = [...new Set([...existingGroup.agents, ...(changes.attach ?? [])])]
     .filter((agent) => !detach.has(agent));

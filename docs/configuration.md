@@ -746,9 +746,11 @@ envelope as a `dirs` array, never as a second document. Pass `--no-sync` to writ
 manifest alone, which is what you want when batching several pins before one sync. The
 pin's own `--yes` answers "pin this skill" and is deliberately not forwarded: a project
 directory this machine has never synced still needs its own approval, so a pin can never
-silently create one. To pin into a `[project.<group>]` tier that doesn't exist yet, create it first with `skillmux project add-path <group> <path> --yes`. Hand-editing `skillmux.toml` directly is still fully supported; these commands are a convenience layer over the same file, not a replacement for it.
+silently create one. Only `skillmux project init <path> --name <group>` creates a
+`[project.<group>]` group, so run it first to pin into a group that doesn't exist yet;
+`add-path` and `pin` both refuse a missing group and say so. Hand-editing `skillmux.toml` directly is still fully supported; these commands are a convenience layer over the same file, not a replacement for it.
 
-> **Breaking change:** `skillmux manifest pin`/`unpin` is removed. `[core]` pinning is now `skillmux core pin`/`unpin`; `[project.*]` pinning was already available as `skillmux project pin`/`unpin` and is now the only way to do it. There's no more `--path`-based inline group creation from a pin call; use `project add-path` to create the group first.
+> **Breaking change:** `skillmux manifest pin`/`unpin` is removed. `[core]` pinning is now `skillmux core pin`/`unpin`; `[project.*]` pinning was already available as `skillmux project pin`/`unpin` and is now the only way to do it. There's no more `--path`-based inline group creation from a pin call; use `project init` to create the group first.
 >
 > **Breaking change:** `[project.<group>].repos` has been renamed to `paths`. It was never required to be a git repository, just a local directory, and the old name collided in meaning with `skillmux install <repo>`'s unrelated git-source `repo` concept. A manifest still using `repos` fails to parse with an error pointing at `paths`; migrate by renaming the key (values are unchanged).
 

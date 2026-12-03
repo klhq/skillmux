@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 * **config:** `skillmux config set project_roots` writes the list (comma-separated or a JSON array) instead of rejecting the key, and `config show --sources` reports where it came from. The hints for missing project roots now name the command.
+* **project:** `skillmux project pin` and `unpin` sync afterwards, as `core pin` does and the docs said they did; `--no-sync` writes the manifest alone. A checkout this machine has never synced is named under `not_approved` instead of being counted as delivered. `core pin` and both project pins now pass on the sync's warnings, never prompt under `--json` (nor does `sync --json`), and say that the manifest was saved when the sync fails. A missing group's error now names `skillmux project init <path> --name <group>`, the only command that creates one, instead of a `--path` flag that does not exist.
+
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.
 
 ## [1.20.4](https://github.com/klhq/skillmux/compare/v1.20.3...v1.20.4) (2026-12-03)

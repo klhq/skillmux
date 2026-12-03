@@ -3,7 +3,7 @@ import { expandHome } from "../config";
 import { pinCore, unpinCore, validateManifest, writeManifestAtomic } from "../manifest";
 import { dryRunTag, emitSuccess, unknownSubcommandError } from "../output";
 import { confirmIfNeeded, loadManifestContext } from "./shared";
-import { executeSync } from "./sync";
+import { syncAfterPin } from "./sync";
 export async function runCore(
   subCommand: string,
   args: string[],
@@ -64,12 +64,7 @@ export async function runCore(
   // The pin's own --yes is deliberately not forwarded. It answers "pin this skill", not
   // "create a project directory this machine has never synced", so executeSync's
   // project-path gate still stands on its own.
-  const synced = sync
-    ? await executeSync({
-        config,
-        log: options.isJson ? undefined : (line: string) => console.log(line),
-      })
-    : undefined;
+  const synced = sync ? await syncAfterPin({ config, isJson: options.isJson }) : undefined;
 
   emitSuccess(
     { isJson: options.isJson },

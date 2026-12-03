@@ -359,6 +359,7 @@ skillmux project add-remote skillmux --yes
 skillmux project add-remote skillmux git@github.com:klhq/skillmux.git --yes
 skillmux project remove-remote skillmux github.com/klhq/skillmux --yes
 skillmux project pin skillmux sdd-tdd code-context --yes
+skillmux project pin skillmux writing-plans --yes --no-sync
 skillmux project unpin skillmux old-skill --yes
 skillmux project attach skillmux --agent claude-code --agent codex --yes
 skillmux project detach skillmux --agent codex --yes
@@ -375,7 +376,10 @@ it. `attach` and `detach` edit `[project.<group>].agents`. On each machine,
 `sync` pins the group into every configured agent directory that one of those
 agents reads, matched by directory, so `opencode` and `hermes` reach the same
 `~/.agents/skills`. Mutating commands validate the complete manifest and replace
-it atomically. Run `skillmux sync` after direct maintenance commands to
+it atomically. `pin` and `unpin` then run a full sync, as `core pin` does, and
+`--no-sync` skips it when batching several pins. A checkout this machine has
+never synced is listed under `not_approved` until `skillmux sync --yes` creates
+its directory. Run `skillmux sync` after the other maintenance commands to
 materialize the new state.
 
 ---
