@@ -320,7 +320,7 @@ function syncDriftChecks(
         : `${drift.drifted
             .map(
               (entry) =>
-                `${entry.targetDir}${entry.group ? ` [project.${entry.group}]` : ""} +${entry.added.length} -${entry.removed.length}`,
+                `${entry.targetDir}${entry.groups ? ` [${entry.groups.map((group) => `project.${group}`).join(", ")}]` : ""} +${entry.added.length} -${entry.removed.length}`,
             )
             .join("; ")} — run: skillmux sync`,
     failure_kind: drift.drifted.length === 0 ? undefined : "configuration",
