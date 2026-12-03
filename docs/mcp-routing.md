@@ -109,7 +109,9 @@ value, lowercased, with spaces and underscores folded to `-`, so a full path
 never reaches the audit log and `Billing_API` and `billing-api` count as one
 project. The argument passes through an MCP gateway like any other, which a
 per-connection setting would not. A fetch without `project` is attributed to
-the project of the resolve its `request_id` names.
+the project of the resolve its `request_id` names. Attachment reads (a
+`fetch_skill` call with `path`) are not attributed, just as they do not count
+toward skill adoption.
 
 Skillmux returns a ranked candidates response:
 

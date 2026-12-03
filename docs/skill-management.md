@@ -369,7 +369,8 @@ Each project gets its resolve and fetch counts and its most fetched skills.
 Usage without a label is listed as `(unattributed)`, and the header says what
 share of resolves and fetches carried one, so a low share reads as missing
 labels rather than missing use. Agents decide whether to send the label; the
-tool descriptions ask for it.
+tool descriptions ask for it. `report --json` always carries the same data as
+`projects`, with or without `--by-project`.
 
 `--since` accepts windows such as `1h`, `7d`, and `1m`, plus absolute dates and
 timestamps.

@@ -69,7 +69,6 @@
     },
     "ProjectLabel": {
       "type": "string",
-      "maxLength": 200,
       "description": "Optional name of the repository or project directory the caller works in. Recorded for usage by project after normalization: only the last path segment is kept, lowercased, with spaces and underscores folded to '-'. A value with nothing usable left is recorded as no project."
     },
     "ResolveSkillInput": {

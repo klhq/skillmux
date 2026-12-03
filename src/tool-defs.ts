@@ -20,7 +20,6 @@ export const RESOLVE_SKILL_TOOL = {
       .describe("Optional maximum number of ranked candidates to return (subject to server max_top_k limit)."),
     project: z
       .string()
-      .max(200)
       .optional()
       .describe(
         "Name of the repository or project directory you are working in, such as its folder name. " +
@@ -44,7 +43,6 @@ export const FETCH_SKILL_TOOL = {
     parent_fetch_id: z.number().int().positive().optional().describe("Main-file fetch_id for this skill; use with path."),
     project: z
       .string()
-      .max(200)
       .optional()
       .describe(
         "Name of the repository or project directory you are working in, such as its folder name. " +

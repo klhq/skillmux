@@ -187,6 +187,14 @@ describe("MCP stdio server", () => {
     expect(fetch.project).toBe("web-app");
   });
 
+  test("a long project path never fails the call it rides on", async () => {
+    const result = await client.callTool({
+      name: "resolve_skill",
+      arguments: { query: "stdio transport long project path", project: `/${"deep/".repeat(80)}billing-api` },
+    });
+    expect(result.isError).toBeFalsy();
+  });
+
   test("fetch_skill accepts an optional request_id and links the recorded fetch to its resolve (AC5, AC7)", async () => {
     const resolveResult = await client.callTool({
       name: "resolve_skill",

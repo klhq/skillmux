@@ -3,6 +3,7 @@ import type { ObservedFetch } from "./eval";
 import {
   computeStats,
   decodeFetchRow,
+  earlierResolveIds,
   parseAuditCandidates,
   parseSince,
   queryAuditRows,
@@ -311,7 +312,9 @@ export function statsFromExport(data: AuditExport, since: string): StatsResponse
   const sinceIso = window.since.toISOString();
   const rows = data.resolves.filter((row) => row.ts >= sinceIso);
   const fetchRows = data.fetches.filter((row) => row.ts >= sinceIso);
-  return computeStats(rows, window.since, window.until, fetchRows);
+  // The export includes older resolves that its fetches name; they only lend their project.
+  const earlier = new Set(earlierResolveIds(rows, fetchRows));
+  return computeStats(rows, window.since, window.until, fetchRows, data.resolves.filter((row) => earlier.has(row.id)));
 }
 
 /** `eval promote --from`: mirrors queryPromotableFetches over an export. */

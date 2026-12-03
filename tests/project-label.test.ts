@@ -17,11 +17,19 @@ describe("project label", () => {
     expect(normalizeProjectLabel("my.repo--v2")).toBe("my.repo-v2");
   });
 
+  test("keeps letters of any script, and tells c++ from c#", () => {
+    expect(normalizeProjectLabel("專案_工具")).toBe("專案-工具");
+    expect(normalizeProjectLabel("Café")).toBe("café");
+    expect(normalizeProjectLabel("c++")).toBe("c++");
+    expect(normalizeProjectLabel("c#")).toBe("c#");
+    expect(normalizeProjectLabel("🚀")).toBeNull();
+    expect([...normalizeProjectLabel("專".repeat(100))!]).toHaveLength(PROJECT_LABEL_MAX);
+  });
+
   test("drops what cannot be a name", () => {
     expect(normalizeProjectLabel(undefined)).toBeNull();
     expect(normalizeProjectLabel("")).toBeNull();
     expect(normalizeProjectLabel("///")).toBeNull();
-    expect(normalizeProjectLabel("日本語")).toBeNull();
     expect(normalizeProjectLabel("x".repeat(200))).toHaveLength(PROJECT_LABEL_MAX);
   });
 });
@@ -38,6 +46,24 @@ function fetchOf(id: number, skill_id: string, resolve_audit_id: number | null, 
 }
 
 describe("usage by project", () => {
+  test("a fetch in the window takes the project of a resolve from before it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skillmux-project-earlier-"));
+    try {
+      const db = openAudit(dir);
+      insertAudit(db, { ts: "2026-11-30T23:59:00.000Z", query: "q", retrieval: "lexical", candidates: [], latency_ms: 1, project: "api" });
+      const fetchTs = new Date().toISOString();
+      insertFetch(db, { ts: fetchTs, skill_id: "sql", resolve_audit_id: 1 });
+      const fromDb = getStats(db, "1d");
+      const fromExport = statsFromExport(parseAuditExport(serializeAuditExport(readAuditExport(db, fetchTs))), "1d");
+      db.close();
+      for (const stats of [fromDb, fromExport]) {
+        expect(stats.projects).toEqual([{ project: "api", resolves: 0, fetches: 1, skills: [{ skill_id: "sql", fetch_count: 1 }] }]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a fetch without its own project takes its resolve's, and unattributed usage comes last", () => {
     const rows = [resolve(1, "api"), resolve(2, "api"), resolve(3, "web"), resolve(4)];
     const fetches = [

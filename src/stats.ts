@@ -179,6 +179,8 @@ export function computeStats(
   since: Date,
   until: Date,
   fetchRows: FetchAuditRow[] = [],
+  /** Resolves before the window that fetches in it name, read only for their project. */
+  earlierResolves: AuditRow[] = [],
 ): StatsResponse {
   const retrieval_totals: RetrievalTotals = { exact: 0, reranked: 0, hybrid: 0, lexical: 0 };
   const skillCounts = new Map<string, number>();
@@ -272,7 +274,7 @@ export function computeStats(
   }
 
   const weak_matches = splitWeakMatches(rows, fetchRows, until);
-  const projects = usageByProject(rows, fetchRows);
+  const projects = usageByProject(rows, fetchRows, earlierResolves);
 
   const total_requests = rows.length;
   const empty_shortlist_rate = total_requests > 0 ? empty_shortlist_count / total_requests : 0;
@@ -316,8 +318,12 @@ export function computeStats(
   };
 }
 
-export function usageByProject(rows: AuditRow[], fetchRows: FetchAuditRow[]): ProjectUsage[] {
-  const resolveProject = new Map(rows.map((row) => [row.id, row.project ?? null]));
+export function usageByProject(
+  rows: AuditRow[],
+  fetchRows: FetchAuditRow[],
+  earlierResolves: AuditRow[] = [],
+): ProjectUsage[] {
+  const resolveProject = new Map([...earlierResolves, ...rows].map((row) => [row.id, row.project ?? null]));
   const byProject = new Map<string | null, { resolves: number; fetches: number; skills: Map<string, number> }>();
   const entry = (project: string | null) => {
     let found = byProject.get(project);
@@ -537,6 +543,16 @@ export function queryFetchRows(db: Database, sinceIso: string): FetchAuditRow[] 
   return rows.map(decodeFetchRow);
 }
 
+/** Ids of resolves that fetches in the window name but the window's resolves do not include. */
+export function earlierResolveIds(rows: AuditRow[], fetchRows: FetchAuditRow[]): number[] {
+  const inWindow = new Set(rows.map((row) => row.id));
+  return [
+    ...new Set(
+      fetchRows.map((fetch) => fetch.resolve_audit_id).filter((id): id is number => id !== null && !inWindow.has(id)),
+    ),
+  ];
+}
+
 /** Drops a null project, so a fetch without one reads the same as before the column existed. */
 export function decodeFetchRow(row: FetchAuditRow & { project?: string | null }): FetchAuditRow {
   const { project, ...rest } = row;
@@ -547,7 +563,7 @@ export function getStats(db: Database, since: string, now: Date = new Date()): S
   const sinceDate = parseSince(since, now);
   const rows = queryAuditRows(db, sinceDate.toISOString());
   const fetchRows = queryFetchRows(db, sinceDate.toISOString());
-  return computeStats(rows, sinceDate, now, fetchRows);
+  return computeStats(rows, sinceDate, now, fetchRows, queryAuditRowsById(db, earlierResolveIds(rows, fetchRows)));
 }
 
 export function renderStatsText(stats: StatsResponse): string {
