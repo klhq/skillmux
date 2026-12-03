@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { unknownOptionError, usageError } from "./arg-errors";
 import { isGlobalFlag, isGlobalFlagWithValue } from "./global-flags";
 import { createContextAdapter, type ContextAdapter } from "./adapters";
@@ -13,7 +14,8 @@ import { handleConfigCommand } from "./commands/config";
 import { handleContextCommand } from "./commands/context";
 import { runCore } from "./commands/core";
 import { runDoctor } from "./commands/doctor";
-import { runEvalPromote } from "./commands/eval";
+import { EVAL_USAGE, renderEvalReport, runEvalPromote } from "./commands/eval";
+import { compareWithBaseline, parseBaselineReport, parseEvalCases } from "./eval";
 import { runInit } from "./commands/init";
 import { runInstall } from "./commands/install";
 import { runLocalVaultInit } from "./commands/local-vault";
@@ -157,7 +159,7 @@ export const HANDLERS: Record<CommandName, CommandHandler> = {
     } else {
       throw usageError(
         `unknown eval subcommand "${subCommand}"`,
-        "usage: skillmux eval [--allow-degraded] [promote --since <window> [--out <path>] [--dry-run] [--yes] [--json]]",
+        EVAL_USAGE,
       );
     }
   },
@@ -245,10 +247,17 @@ async function runIndex(): Promise<void> {
 
 async function runEval(args: string[], options: { isJson: boolean; adapter: ContextAdapter }): Promise<void> {
   let allowDegraded = false;
+  let casesPath: string | undefined;
+  let baselinePath: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--allow-degraded") allowDegraded = true;
-    else if (isGlobalFlag(arg, "--json", "--allow-insecure", "--verbose", "--dry-run")) {
+    else if (arg === "--cases" || arg === "--baseline") {
+      const value = args[++i];
+      if (value === undefined || value.startsWith("--")) throw usageError(`${arg} needs a path`, EVAL_USAGE);
+      if (arg === "--cases") casesPath = value;
+      else baselinePath = value;
+    } else if (isGlobalFlag(arg, "--json", "--allow-insecure", "--verbose", "--dry-run")) {
       // handled globally
     } else if (isGlobalFlagWithValue(arg)) {
       i++;
@@ -256,16 +265,27 @@ async function runEval(args: string[], options: { isJson: boolean; adapter: Cont
       throw unknownOptionError("eval", arg);
     }
   }
+  // Read both files before the run, so a bad path fails in a second instead of after every case.
+  const cases = casesPath === undefined ? undefined : readJsonFile(casesPath, "--cases", parseEvalCases);
+  const baseline = baselinePath === undefined ? undefined : readJsonFile(baselinePath, "--baseline", parseBaselineReport);
+
   const config = await loadConfig();
   configure({ config, clients: createClients(config) });
 
-  const report = await options.adapter.evalRun().catch((error: unknown) => {
+  const report = await options.adapter.evalRun(cases).catch((error: unknown) => {
     throw new Error(
       `eval requires an embeddings client (local model or a configured remote endpoint): ${String(error)}`,
     );
   });
+  if (baseline && (!report.by_split || !report.cases)) {
+    throw new Error("the server predates eval --baseline; upgrade the server");
+  }
+  const changes = baseline ? compareWithBaseline(report.cases!, baseline.cases!) : undefined;
+  const output = baseline
+    ? { ...report, baseline: { path: baselinePath, lexical: baseline.lexical, hybrid: baseline.hybrid, by_split: baseline.by_split }, changes }
+    : report;
   const degraded = report.degraded_cases ?? 0;
-  emitSuccess({ isJson: options.isJson }, report, () => {
+  emitSuccess({ isJson: options.isJson }, output, () => {
     if (degraded > 0) {
       const breakdown = Object.entries(report.degradation_reasons ?? {})
         .map(([reason, count]) => `${reason}=${count}`)
@@ -273,19 +293,18 @@ async function runEval(args: string[], options: { isJson: boolean; adapter: Cont
       console.log(`WARNING: ${degraded} of ${report.queries} cases used degraded retrieval (${breakdown}).`);
       console.log("The metrics below do not reflect the configured pipeline.");
     }
-    console.log(`holdout queries:   ${report.queries}`);
-    console.log(`judged queries:    ${report.judged_queries}`);
-    console.log(`unjudged queries:  ${report.unjudged_queries}`);
-    console.log(`lexical recall@5:  ${report.lexical.recall_at_5.toFixed(3)}`);
-    console.log(`lexical recall@10: ${report.lexical.recall_at_10.toFixed(3)}`);
-    console.log(`lexical MRR:       ${report.lexical.mrr.toFixed(3)}`);
-    console.log(`lexical nDCG@10:   ${report.lexical.ndcg_at_10.toFixed(3)}`);
-    console.log(`hybrid recall@5:   ${report.hybrid.recall_at_5.toFixed(3)}`);
-    console.log(`hybrid recall@10:  ${report.hybrid.recall_at_10.toFixed(3)}`);
-    console.log(`hybrid MRR:        ${report.hybrid.mrr.toFixed(3)}`);
-    console.log(`hybrid nDCG@10:    ${report.hybrid.ndcg_at_10.toFixed(3)}`);
-  });  if (degraded > 0 && !allowDegraded) {
+    for (const line of renderEvalReport(report, baseline, changes)) console.log(line);
+  });
+  if (degraded > 0 && !allowDegraded) {
     if (!options.isJson) console.error("eval: degraded retrieval; pass --allow-degraded to accept these metrics");
     process.exitCode = 1;
+  }
+}
+
+function readJsonFile<T>(path: string, option: string, parse: (raw: unknown) => T): T {
+  try {
+    return parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch (error) {
+    throw new Error(`${option} ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

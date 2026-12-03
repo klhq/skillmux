@@ -139,7 +139,7 @@ Use `skillmux eval` to evaluate retrieval and ranking quality across lexical and
 skillmux eval
 ```
 
-The `skillmux eval` command reads the default `eval/queries.json` dataset from the repository because the CLI currently has no `--dataset` flag.
+The `skillmux eval` command reads the bundled `eval/queries.json` dataset unless `--cases <path>` names another case file. See [Ranking evaluation](cli.md#ranking-evaluation-skillmux-eval) for per-split metrics and baseline comparison.
 
 Evaluation cases specify `relevant_skill_ids` as an array of skill identifiers rather than legacy outcome fields:
 

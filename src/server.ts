@@ -24,7 +24,7 @@ import { skillCount } from "./db-index";
 import { computeNativeBaseline, getStatsWithSavings } from "./context-savings";
 import { parseSince, SINCE_PATTERN } from "./stats";
 import { countPrunable, insertAdminAuditRow, pruneAuditBefore, type AdminAuditChange } from "./db";
-import { buildPromotedCases, evalVault, queryPromotableFetches } from "./eval";
+import { buildPromotedCases, evalVault, parseEvalCases, queryPromotableFetches, type EvalCase } from "./eval";
 import { MetricsRegistry } from "./metrics";
 import { FETCH_SKILL_TOOL, RESOLVE_SKILL_TOOL } from "./tool-defs";
 import { ReadinessState } from "./readiness";
@@ -886,7 +886,22 @@ export async function startServer(opts?: {
             }
 
             if (req.method === "POST" && url.pathname === "/admin/v1/eval") {
-              const report = await evalVault();
+              // An empty body runs the bundled cases; {"cases": [...]} runs the caller's own.
+              let cases: EvalCase[] | undefined;
+              try {
+                const text = await req.text();
+                const body = text.trim() ? JSON.parse(text) : {};
+                if (body?.cases !== undefined) cases = parseEvalCases(body.cases);
+              } catch (err: any) {
+                return new Response(
+                  JSON.stringify({
+                    error: err instanceof SyntaxError ? "INVALID_JSON" : "INVALID_EVAL_CASES",
+                    message: err instanceof SyntaxError ? "Request body must be valid JSON" : err.message,
+                  }),
+                  { status: 400, headers },
+                );
+              }
+              const report = await evalVault(cases);
               return new Response(JSON.stringify(report), {
                 status: 200,
                 headers,

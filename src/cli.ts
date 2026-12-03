@@ -392,6 +392,7 @@ Operations:
   skillmux audit prune [--older-than <window>] [--dry-run] [--yes] [--json]
   skillmux audit export [--since <window>] [--db <path>] [--out <path>] [--json]
   skillmux vault push --context <name> [--vault <path>] [--dry-run] [--yes] [--json]
+  skillmux eval [--cases <path>] [--baseline <report.json>] [--allow-degraded] [--json]
   skillmux eval promote --since <window> [--from <export.jsonl>] [--out <path>] [--dry-run] [--yes] [--json]
   skillmux outdated [--allow-local-source] [--json]
   skillmux update [skill-id] [--yes] [--dry-run] [--force] [--allow-local-source] [--fail-on low|medium|high|none] [--json]
