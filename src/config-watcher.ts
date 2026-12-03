@@ -29,6 +29,8 @@ export const LIVE_RELOAD_KEYS = new Set([
   "server.rate_limit.enabled",
   "server.rate_limit.requests_per_minute",
   "server.rate_limit.trust_proxy",
+  // Read by sync, doctor and agent rehome, never by the server, so a change needs no restart.
+  "project_roots",
 ]);
 
 // ---------------------------------------------------------------------------

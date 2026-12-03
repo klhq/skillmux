@@ -175,6 +175,24 @@ describe("ConfigWatcher", () => {
     expect(received.at(-1)!.recall.k_lexical).toBe(10);
   });
 
+  test("reloads a project_roots change without a restart, since the server never reads it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillmux-cw-"));
+    dirs.push(root);
+    const tomlPath = join(root, "config.toml");
+    writeToml(tomlPath, baseToml(20));
+    const received: Config[] = [];
+    const watcher = await ConfigWatcher.start(tomlPath, {
+      onReload: (config) => received.push(config),
+      onError: () => {},
+    });
+    writeToml(tomlPath, `project_roots = ["~/code"]\n${baseToml(20)}`);
+    await waitFor(() => received.length > 0);
+    const status = watcher.reloadStatus();
+    watcher.stop();
+    expect(received.at(-1)!.project_roots).toEqual(["~/code"]);
+    expect(status.restart_required_keys).toEqual([]);
+  });
+
   test("should report restart-required keys without reloading for disallowed changes", async () => {
     const root = mkdtempSync(join(tmpdir(), "skillmux-cw-restart-"));
     dirs.push(root);

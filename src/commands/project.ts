@@ -236,7 +236,7 @@ export async function runProject(
     const notes = [
       // Without a root to search, the remote matches no checkout on this machine.
       ...(subCommand === "add-remote" && roots.length === 0
-        ? ['config.toml sets no project_roots, so this machine finds no checkout of it. Add the directories you clone into, such as project_roots = ["~/code"].']
+        ? ['config.toml sets no project_roots, so this machine finds no checkout of it. Add the directories you clone into, for example with skillmux config set project_roots "~/code" --context local.']
         : []),
       ...firstRemoteNotes(manifest, updated),
     ];

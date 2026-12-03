@@ -104,6 +104,14 @@ describe("Local and Remote Target Adapters (AC3, AC7, AC10)", () => {
     expect((caught as CliError).exitCode).toBe(4);
   });
 
+  it("remote adapter refuses a machine-local key and validates a dry run before reaching the server", async () => {
+    // The address is unreachable, so each of these must fail before any request.
+    const adapter = createContextAdapter({ type: "remote", name: "remote-local-key", server: "http://127.0.0.1:1" });
+    await expect(adapter.configSet("project_roots", "~/code")).rejects.toThrow("set it with --context local");
+    await expect(adapter.configSet("project_roots", "~/code", { dryRun: true })).rejects.toThrow("set it with --context local");
+    await expect(adapter.configSet("recall.k_lexical", "many", { dryRun: true })).rejects.toThrow("expects a numeric value");
+  });
+
   it("remote adapter throws a CliError with exitCode 3 when the server is unreachable", async () => {
     const adapter = createContextAdapter({ type: "remote", name: "remote-unreachable", server: "http://127.0.0.1:1" });
 

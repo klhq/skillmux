@@ -2,7 +2,7 @@ import { parseTrustProxyValue, trustProxyEntryError } from "./trusted-proxies";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DEFAULT_CONFIG_PATH, expandHome, loadConfig } from "./config";
+import { DEFAULT_CONFIG_PATH, expandHome, isProjectRoot, loadConfig, PROJECT_ROOT_MESSAGE } from "./config";
 import { resolveEmbeddingPooling, resolveEmbeddingPrefixes } from "./embedding-format";
 import { describeDeployment } from "./deployment";
 import { isGitUrl } from "./git-url";
@@ -81,7 +81,20 @@ export const RELOADABLE_KEYS = [
   "server.rate_limit.enabled",
   "server.rate_limit.requests_per_minute",
   "server.rate_limit.trust_proxy",
+  "project_roots",
 ];
+
+/**
+ * Keys that describe the machine skillmux syncs on, which a server never reads. Setting one on a
+ * remote deployment would change nothing there and leave this machine unset.
+ */
+export const MACHINE_LOCAL_KEYS = new Set(["project_roots"]);
+
+export function machineLocalKeyError(key: string): Error {
+  return new Error(
+    `${key} belongs to the machine that runs sync, not to a server; set it with --context local`,
+  );
+}
 
 export function getNestedValue(obj: Record<string, any>, path: string): unknown {
   const parts = path.split(".");
@@ -170,6 +183,7 @@ export async function getEffectiveConfig(configPath?: string): Promise<{
     "vault_url",
     "vault_pull_interval",
     "state_dir",
+    "project_roots",
     "recall.k_lexical",
     "recall.k_vector",
     "recall.k_rerank",
@@ -260,6 +274,7 @@ export function validateDottedKey(key: string): void {
     "vault_url",
     "vault_pull_interval",
     "state_dir",
+    "project_roots",
     "recall.k_lexical",
     "recall.k_vector",
     "recall.k_rerank",
@@ -299,6 +314,27 @@ export function validateDottedKey(key: string): void {
 export function parseDottedValue(key: string, valueStr: string): unknown {
   if (key === "inference.embedding.query_prefix" || key === "inference.embedding.document_prefix") {
     return valueStr;
+  }
+  if (key === "project_roots") {
+    // A comma-separated list, or a JSON array; an empty value clears it.
+    const trimmed = valueStr.trim();
+    let roots: unknown;
+    if (trimmed.startsWith("[")) {
+      try {
+        roots = JSON.parse(trimmed);
+      } catch {
+        throw new Error(`Key "${key}" expects a comma-separated list or a JSON array of directories, got "${valueStr}"`);
+      }
+      if (!Array.isArray(roots) || !roots.every((root) => typeof root === "string")) {
+        throw new Error(`Key "${key}" expects a JSON array of strings, got "${valueStr}"`);
+      }
+    } else {
+      roots = trimmed === "" ? [] : trimmed.split(",");
+    }
+    const list = (roots as string[]).map((root) => root.trim()).filter((root) => root.length > 0);
+    const relative = list.find((root) => !isProjectRoot(root));
+    if (relative !== undefined) throw new Error(`${PROJECT_ROOT_MESSAGE}, got "${relative}"`);
+    return list;
   }
   if (key === "vault_url" && !isGitUrl(valueStr)) {
     throw new Error(
@@ -365,6 +401,7 @@ export async function setDottedKey(
   opts?: { configPath?: string; dryRun?: boolean; contextName?: string }
 ): Promise<SetConfigResult> {
   validateDottedKey(key);
+  if (opts?.contextName === "remote" && MACHINE_LOCAL_KEYS.has(key)) throw machineLocalKeyError(key);
   if (isEnvMasked(key)) {
     throw new Error(`Cannot set environment-masked configuration key "${key}"`);
   }
@@ -377,7 +414,12 @@ export async function setDottedKey(
   const parsedVal = parseDottedValue(key, rawValStr);
 
   const updatedToml = structuredClone(rawToml);
-  setNestedValue(updatedToml, key, parsedVal);
+  // An empty project root list means "unset": drop the key so its source reads as the default.
+  if (key === "project_roots" && Array.isArray(parsedVal) && parsedVal.length === 0) {
+    deleteNestedValue(updatedToml, key);
+  } else {
+    setNestedValue(updatedToml, key, parsedVal);
+  }
 
   const priorRevision = computeHash(priorEffective);
 
