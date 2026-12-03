@@ -20,6 +20,30 @@ export interface EmptyShortlistQuery {
   count: number;
 }
 
+/** A query whose fetched skill was returned below first place, or not returned at all. */
+export interface RankedLowQuery {
+  query: string;
+  /** The best-ranked skill fetched after the resolve. */
+  skill_id: string;
+  /** Its 1-based place in the shortlist, or null when the shortlist did not include it. */
+  rank: number | null;
+  count: number;
+}
+
+/**
+ * Resolves that did not lead to a first-place fetch, split by what the agent did next. Splitting
+ * needs fetches that carry the request_id of their resolve; without any, it is unavailable.
+ */
+export type WeakMatches =
+  | { available: false }
+  | {
+      available: true;
+      /** No skill was fetched after the resolve, shortlist empty or not: perhaps no skill fits. */
+      no_fit: EmptyShortlistQuery[];
+      /** A skill was fetched, but it ranked below first or was not shortlisted: its description may be weak. */
+      ranked_low: RankedLowQuery[];
+    };
+
 export interface RetrievalTotals {
   exact: number;
   reranked: number;
@@ -84,6 +108,8 @@ export interface StatsResponse {
   top_empty_shortlist_queries: EmptyShortlistQuery[];
   acceptance: AcceptanceSignal;
   top_unused_shortlist_queries: EmptyShortlistQuery[];
+  /** Absent from servers before the split. */
+  weak_matches?: WeakMatches;
   /** Present when the vault was readable alongside the audit data; absent for `report --db`. */
   context_savings?: ContextSavings;
 }
@@ -219,6 +245,8 @@ export function computeStats(
     unusedShortlistCounts.set(row.query, (unusedShortlistCounts.get(row.query) ?? 0) + 1);
   }
 
+  const weak_matches = splitWeakMatches(rows, fetchRows);
+
   const total_requests = rows.length;
   const empty_shortlist_rate = total_requests > 0 ? empty_shortlist_count / total_requests : 0;
   const average_latency_ms = total_requests > 0 ? total_latency_ms / total_requests : 0;
@@ -256,7 +284,56 @@ export function computeStats(
     top_empty_shortlist_queries,
     acceptance,
     top_unused_shortlist_queries,
+    weak_matches,
   };
+}
+
+/** Lower is better; a skill that was not shortlisted ranks after every shortlisted one. */
+function rankOrder(rank: number | null): number {
+  return rank ?? Number.POSITIVE_INFINITY;
+}
+
+/**
+ * Sorts every resolve in the window that did not end in a fetch of its first candidate. A
+ * resolve with no correlated fetch goes to no_fit. One whose best fetch ranked below first, or
+ * named a skill the shortlist lacked, goes to ranked_low.
+ */
+export function splitWeakMatches(rows: AuditRow[], fetchRows: FetchAuditRow[]): WeakMatches {
+  const resolveIds = new Set(rows.map((row) => row.id));
+  const bestFetch = new Map<number, FetchAuditRow>();
+  for (const fetch of fetchRows) {
+    if (fetch.resolve_audit_id === null || !resolveIds.has(fetch.resolve_audit_id)) continue;
+    const best = bestFetch.get(fetch.resolve_audit_id);
+    if (!best || rankOrder(fetch.rank_at_resolve) < rankOrder(best.rank_at_resolve)) {
+      bestFetch.set(fetch.resolve_audit_id, fetch);
+    }
+  }
+  if (bestFetch.size === 0) return { available: false };
+
+  const noFit = new Map<string, number>();
+  const rankedLow = new Map<string, RankedLowQuery>();
+  for (const row of rows) {
+    const fetch = bestFetch.get(row.id);
+    if (!fetch) {
+      noFit.set(row.query, (noFit.get(row.query) ?? 0) + 1);
+      continue;
+    }
+    if (fetch.rank_at_resolve === 1) continue;
+    const key = JSON.stringify([row.query, fetch.skill_id, fetch.rank_at_resolve]);
+    const entry = rankedLow.get(key);
+    if (entry) entry.count++;
+    else rankedLow.set(key, { query: row.query, skill_id: fetch.skill_id, rank: fetch.rank_at_resolve, count: 1 });
+  }
+  const ranked_low = [...rankedLow.values()]
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        compareCodeUnits(a.query, b.query) ||
+        rankOrder(a.rank) - rankOrder(b.rank) ||
+        compareCodeUnits(a.skill_id, b.skill_id),
+    )
+    .slice(0, 20);
+  return { available: true, no_fit: topQueryCounts(noFit), ranked_low };
 }
 
 function topQueryCounts(counts: Map<string, number>): EmptyShortlistQuery[] {
@@ -413,6 +490,21 @@ export function renderStatsText(stats: StatsResponse): string {
   } else {
     for (const entry of stats.top_unused_shortlist_queries) {
       lines.push(`  "${entry.query}" (${entry.count})`);
+    }
+  }
+
+  const weak = stats.weak_matches;
+  if (weak && !weak.available) {
+    lines.push("weak matches: unavailable (no fetch in the window carries the request_id of its resolve)");
+  } else if (weak) {
+    lines.push("weak matches, nothing fetched (missing skill?):");
+    if (weak.no_fit.length === 0) lines.push("  (none)");
+    for (const entry of weak.no_fit) lines.push(`  "${entry.query}" (${entry.count})`);
+    lines.push("weak matches, fetched skill ranked low (weak description?):");
+    if (weak.ranked_low.length === 0) lines.push("  (none)");
+    for (const entry of weak.ranked_low) {
+      const place = entry.rank === null ? ", not shortlisted" : ` at rank ${entry.rank}`;
+      lines.push(`  "${entry.query}" -> ${entry.skill_id}${place} (${entry.count})`);
     }
   }
 

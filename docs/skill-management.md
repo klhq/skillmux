@@ -308,7 +308,19 @@ request counts, average latency in milliseconds, per-skill `candidate_count`, an
 `top_empty_shortlist_queries`.
 
 Skills with high candidate counts may belong in `[core]` or a project group.
-Top empty shortlist queries point to missing skills or weak skill descriptions.
+
+A low score alone does not say whether a skill is missing or a description is
+weak. The report splits weak matches by what the agent did after each resolve:
+
+- `weak matches, nothing fetched`: no skill was fetched after the resolve,
+  whether the shortlist was empty or not. These queries may need a skill that
+  the vault does not have.
+- `weak matches, fetched skill ranked low`: the agent fetched a skill that the
+  shortlist placed below first, or did not include at all. That skill fits
+  the query, so its description is the place to improve.
+
+The split relies on fetches that carry the `request_id` of their resolve.
+Without any such fetch in the window, the report marks it unavailable.
 
 `--placement` puts the numbers next to each skill's tier. It lists every skill
 in this machine's vault under core, project groups or MCP only, with how often

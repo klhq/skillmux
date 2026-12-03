@@ -58,6 +58,52 @@ describe("parseSince", () => {
 });
 
 describe("computeStats", () => {
+  test("splits weak matches by what was fetched after each resolve", () => {
+    const rows = [
+      auditRow({ id: 1, query: "top hit", candidates: [{ skill_id: "a", score: 1 }] }),
+      auditRow({ id: 2, query: "ranked fourth", candidates: [{ skill_id: "x", score: 1 }] }),
+      auditRow({ id: 3, query: "ranked fourth", candidates: [{ skill_id: "x", score: 1 }] }),
+      auditRow({ id: 4, query: "not shortlisted", candidates: [] }),
+      auditRow({ id: 5, query: "nothing fetched", candidates: [{ skill_id: "x", score: 0.1 }] }),
+      auditRow({ id: 6, query: "empty and unfetched", candidates: [] }),
+      auditRow({ id: 7, query: "best fetch wins", candidates: [{ skill_id: "a", score: 1 }] }),
+    ];
+    const fetches = [
+      fetchRow({ id: 1, resolve_audit_id: 1, skill_id: "a", rank_at_resolve: 1 }),
+      fetchRow({ id: 2, resolve_audit_id: 2, skill_id: "d", rank_at_resolve: 4 }),
+      fetchRow({ id: 3, resolve_audit_id: 3, skill_id: "d", rank_at_resolve: 4 }),
+      fetchRow({ id: 4, resolve_audit_id: 4, skill_id: "e", rank_at_resolve: null }),
+      fetchRow({ id: 5, resolve_audit_id: 7, skill_id: "z", rank_at_resolve: null }),
+      fetchRow({ id: 6, resolve_audit_id: 7, skill_id: "a", rank_at_resolve: 1 }),
+      fetchRow({ id: 7, resolve_audit_id: null, skill_id: "u" }),
+    ];
+    const result = computeStats(rows, since, until, fetches);
+    expect(result.weak_matches).toEqual({
+      available: true,
+      no_fit: [
+        { query: "empty and unfetched", count: 1 },
+        { query: "nothing fetched", count: 1 },
+      ],
+      ranked_low: [
+        { query: "ranked fourth", skill_id: "d", rank: 4, count: 2 },
+        { query: "not shortlisted", skill_id: "e", rank: null, count: 1 },
+      ],
+    });
+    const text = renderStatsText(result);
+    expect(text).toContain('  "ranked fourth" -> d at rank 4 (2)');
+    expect(text).toContain('  "not shortlisted" -> e, not shortlisted (1)');
+    expect(text).toContain("weak matches, nothing fetched (missing skill?):");
+  });
+
+  test("weak matches are unavailable without a fetch tied to its resolve", () => {
+    const rows = [auditRow({ id: 1, candidates: [] })];
+    const result = computeStats(rows, since, until, [fetchRow({ resolve_audit_id: null })]);
+    expect(result.weak_matches).toEqual({ available: false });
+    expect(renderStatsText(result)).toContain("weak matches: unavailable");
+    // A server before the split sends no field, and the text report says nothing about it.
+    expect(renderStatsText({ ...result, weak_matches: undefined })).not.toContain("weak matches");
+  });
+
   test("counts every fetch per skill, keeps the newest shortlist and fetch times, and lists skills only fetched", () => {
     const rows = [
       auditRow({ id: 1, ts: "2026-07-10T01:00:00.000Z", candidates: [{ skill_id: "a", score: 1 }] }),
