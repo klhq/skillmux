@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { projectColumn } from "./db-audit";
 import type { AuditCandidate, AuditRow, FetchAuditRow } from "./types";
 
 export const SINCE_PATTERN = /^(\d+[hdwmy]|\d{4}-\d{2}-\d{2}([T ].+)?)$/;
@@ -52,6 +53,17 @@ export type WeakMatches =
       /** A skill was fetched, but it ranked below first or was not shortlisted: its description may be weak. */
       ranked_low: RankedLowQuery[];
     };
+
+/** Usage by the project label callers sent. `project` null gathers what arrived without one. */
+export interface ProjectUsage {
+  project: string | null;
+  resolves: number;
+  fetches: number;
+  /** Skills fetched for the project, most fetched first, at most PROJECT_TOP_SKILLS. */
+  skills: { skill_id: string; fetch_count: number }[];
+}
+
+export const PROJECT_TOP_SKILLS = 10;
 
 export interface RetrievalTotals {
   exact: number;
@@ -119,6 +131,11 @@ export interface StatsResponse {
   top_unused_shortlist_queries: EmptyShortlistQuery[];
   /** Absent from servers before the split. */
   weak_matches?: WeakMatches;
+  /**
+   * Resolves and fetches per project, most active first, with unattributed usage last. A fetch
+   * without its own project takes the project of the resolve it names. Absent from older servers.
+   */
+  projects?: ProjectUsage[];
   /** Present when the vault was readable alongside the audit data; absent for `report --db`. */
   context_savings?: ContextSavings;
 }
@@ -255,6 +272,7 @@ export function computeStats(
   }
 
   const weak_matches = splitWeakMatches(rows, fetchRows, until);
+  const projects = usageByProject(rows, fetchRows);
 
   const total_requests = rows.length;
   const empty_shortlist_rate = total_requests > 0 ? empty_shortlist_count / total_requests : 0;
@@ -294,7 +312,67 @@ export function computeStats(
     acceptance,
     top_unused_shortlist_queries,
     weak_matches,
+    projects,
   };
+}
+
+export function usageByProject(rows: AuditRow[], fetchRows: FetchAuditRow[]): ProjectUsage[] {
+  const resolveProject = new Map(rows.map((row) => [row.id, row.project ?? null]));
+  const byProject = new Map<string | null, { resolves: number; fetches: number; skills: Map<string, number> }>();
+  const entry = (project: string | null) => {
+    let found = byProject.get(project);
+    if (!found) {
+      found = { resolves: 0, fetches: 0, skills: new Map() };
+      byProject.set(project, found);
+    }
+    return found;
+  };
+  for (const row of rows) entry(row.project ?? null).resolves++;
+  for (const fetch of fetchRows) {
+    const inherited = fetch.resolve_audit_id === null ? null : (resolveProject.get(fetch.resolve_audit_id) ?? null);
+    const usage = entry(fetch.project ?? inherited);
+    usage.fetches++;
+    usage.skills.set(fetch.skill_id, (usage.skills.get(fetch.skill_id) ?? 0) + 1);
+  }
+  return [...byProject.entries()]
+    .map(([project, usage]) => ({
+      project,
+      resolves: usage.resolves,
+      fetches: usage.fetches,
+      skills: [...usage.skills.entries()]
+        .map(([skill_id, fetch_count]) => ({ skill_id, fetch_count }))
+        .sort((a, b) => b.fetch_count - a.fetch_count || compareCodeUnits(a.skill_id, b.skill_id))
+        .slice(0, PROJECT_TOP_SKILLS),
+    }))
+    .sort(
+      (a, b) =>
+        Number(a.project === null) - Number(b.project === null) ||
+        b.resolves + b.fetches - (a.resolves + a.fetches) ||
+        compareCodeUnits(a.project ?? "", b.project ?? ""),
+    );
+}
+
+/** The by-project view: one line per project with its counts and most fetched skills. */
+export function renderProjectsText(stats: StatsResponse): string {
+  const lines = [`window: ${stats.since} .. ${stats.until}`];
+  if (!stats.projects) {
+    lines.push("projects: not sent by this server; upgrade it to see usage by project");
+    return lines.join("\n");
+  }
+  const attributed = stats.projects.filter((usage) => usage.project !== null);
+  const sum = (list: ProjectUsage[], key: "resolves" | "fetches") => list.reduce((n, usage) => n + usage[key], 0);
+  lines.push(
+    `projects: ${attributed.length} (attributed ${sum(attributed, "resolves")} of ${sum(stats.projects, "resolves")} ` +
+      `resolves, ${sum(attributed, "fetches")} of ${sum(stats.projects, "fetches")} fetches)`,
+  );
+  if (stats.projects.length === 0) lines.push("  (none)");
+  const width = Math.max(14, ...stats.projects.map((usage) => (usage.project ?? "").length));
+  for (const usage of stats.projects) {
+    const name = (usage.project ?? "(unattributed)").padEnd(width);
+    const top = usage.skills.map((skill) => `${skill.skill_id} (${skill.fetch_count})`).join(", ");
+    lines.push(`  ${name}  resolves ${usage.resolves}  fetches ${usage.fetches}${top ? `  fetched: ${top}` : ""}`);
+  }
+  return lines.join("\n");
 }
 
 /** Lower is better; a skill that was not shortlisted ranks after every shortlisted one. */
@@ -377,6 +455,7 @@ interface AuditTableRow {
   degradation_reason: string | null;
   candidates: string;
   latency_ms: number;
+  project: string | null;
 }
 
 /** Validates a resolve row's decoded candidate list, from the database or an export file. */
@@ -426,12 +505,13 @@ function decodeAuditRow(row: AuditTableRow): AuditRow {
   if (row.degradation_reason !== null && row.degradation_reason !== undefined) {
     result.degradation_reason = row.degradation_reason as AuditRow["degradation_reason"];
   }
+  if (row.project !== null && row.project !== undefined) result.project = row.project;
   return result;
 }
 
 export function queryAuditRows(db: Database, sinceIso: string): AuditRow[] {
   const rows = db
-    .query(`SELECT ${AUDIT_COLUMNS} FROM audit WHERE ts >= ? ORDER BY ts ASC`)
+    .query(`SELECT ${AUDIT_COLUMNS}, ${projectColumn(db, "audit")} FROM audit WHERE ts >= ? ORDER BY ts ASC`)
     .all(sinceIso) as AuditTableRow[];
   return rows.map(decodeAuditRow);
 }
@@ -439,17 +519,28 @@ export function queryAuditRows(db: Database, sinceIso: string): AuditRow[] {
 export function queryAuditRowsById(db: Database, ids: number[]): AuditRow[] {
   if (ids.length === 0) return [];
   const rows = db
-    .query(`SELECT ${AUDIT_COLUMNS} FROM audit WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id ASC`)
+    .query(
+      `SELECT ${AUDIT_COLUMNS}, ${projectColumn(db, "audit")} FROM audit ` +
+        "WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id ASC",
+    )
     .all(JSON.stringify(ids)) as AuditTableRow[];
   return rows.map(decodeAuditRow);
 }
 
 export function queryFetchRows(db: Database, sinceIso: string): FetchAuditRow[] {
-  return db
+  const rows = db
     .query(
-      "SELECT id, ts, skill_id, request_id, resolve_audit_id, rank_at_resolve FROM fetch WHERE ts >= ? ORDER BY ts ASC",
+      `SELECT id, ts, skill_id, request_id, resolve_audit_id, rank_at_resolve, ${projectColumn(db, "fetch")} ` +
+        "FROM fetch WHERE ts >= ? ORDER BY ts ASC",
     )
-    .all(sinceIso) as FetchAuditRow[];
+    .all(sinceIso) as (FetchAuditRow & { project: string | null })[];
+  return rows.map(decodeFetchRow);
+}
+
+/** Drops a null project, so a fetch without one reads the same as before the column existed. */
+export function decodeFetchRow(row: FetchAuditRow & { project?: string | null }): FetchAuditRow {
+  const { project, ...rest } = row;
+  return project === null || project === undefined ? rest : { ...rest, project };
 }
 
 export function getStats(db: Database, since: string, now: Date = new Date()): StatsResponse {

@@ -191,6 +191,8 @@ export interface ResolveSkillInput {
   top_k?: number;
   /** Test/ops escape hatch: use lexical retrieval only. Not exposed on the MCP wire. */
   forceLexical?: boolean;
+  /** The caller's project, as sent; normalized before it is recorded. */
+  project?: string;
 }
 
 export interface FetchSkillInput {
@@ -198,6 +200,8 @@ export interface FetchSkillInput {
   request_id?: string;
   path?: string;
   parent_fetch_id?: number;
+  /** The caller's project, as sent; normalized before it is recorded. */
+  project?: string;
 }
 
 export interface FetchSkillResult {
@@ -239,6 +243,8 @@ export interface AuditRow {
   degradation_reason?: DegradationReason | null;
   candidates: AuditCandidate[];
   latency_ms: number;
+  /** Normalized project label the caller sent. Absent when it sent none. */
+  project?: string;
 }
 
 export interface FetchAuditRow {
@@ -251,6 +257,8 @@ export interface FetchAuditRow {
   resolve_audit_id: number | null;
   /** Rank of skill_id in the correlated resolve's shortlist. Null when uncorrelated or absent from the shortlist. */
   rank_at_resolve: number | null;
+  /** Normalized project label the caller sent with the fetch. Absent when it sent none. */
+  project?: string;
 }
 
 export type EmbeddingRole = "query" | "document";

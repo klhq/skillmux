@@ -231,6 +231,7 @@ describe("audit store", () => {
       request_id: "11111111-1111-4111-8111-111111111111",
       resolve_audit_id: 7,
       rank_at_resolve: 2,
+      project: null,
     });
   });
 
@@ -251,6 +252,7 @@ describe("audit store", () => {
       request_id: null,
       resolve_audit_id: null,
       rank_at_resolve: null,
+      project: null,
     });
   });
 
@@ -521,6 +523,7 @@ describe("audit store", () => {
         degradation_reason: null,
         candidates: JSON.stringify([{ skill_id: "matched-skill", score: 0.95 }]),
         latency_ms: 15,
+        project: null,
       });
 
       expect(rows[1]).toEqual({
@@ -536,6 +539,7 @@ describe("audit store", () => {
           { skill_id: "beta-skill", score: 0.6 },
         ]),
         latency_ms: 25,
+        project: null,
       });
 
       expect(rows[2]).toEqual({
@@ -548,6 +552,7 @@ describe("audit store", () => {
         degradation_reason: null,
         candidates: JSON.stringify([]),
         latency_ms: 5,
+        project: null,
       });
 
       migratedDb.close();
@@ -584,6 +589,7 @@ describe("audit store", () => {
         degradation_reason: null,
         candidates: JSON.stringify([{ skill_id: "new-skill", score: 1.0 }]),
         latency_ms: 2,
+        project: null,
       });
 
       reopenedDb.close();

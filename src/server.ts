@@ -175,11 +175,11 @@ export function createMcpServer(options: { onToolCall?: (tool: string) => void }
       description: RESOLVE_SKILL_TOOL.description,
       inputSchema: RESOLVE_SKILL_TOOL.inputSchema,
     },
-    async ({ query, top_k }) => {
+    async ({ query, top_k, project }) => {
       options.onToolCall?.(RESOLVE_SKILL_TOOL.name);
       const startTime = performance.now();
       try {
-        const result = await resolveSkill({ query, top_k });
+        const result = await resolveSkill({ query, top_k, project });
         const duration = (performance.now() - startTime) / 1000;
         metricsRegistry.recordResolveLatencySeconds(duration);
         metricsRegistry.recordResolveResult(result.candidates.length);
@@ -205,10 +205,10 @@ export function createMcpServer(options: { onToolCall?: (tool: string) => void }
       description: FETCH_SKILL_TOOL.description,
       inputSchema: FETCH_SKILL_TOOL.inputSchema,
     },
-    async ({ skill_id, request_id, path, parent_fetch_id }) => {
+    async ({ skill_id, request_id, path, parent_fetch_id, project }) => {
       options.onToolCall?.(FETCH_SKILL_TOOL.name);
       try {
-        const result = await fetchSkill({ skill_id, request_id, path, parent_fetch_id });
+        const result = await fetchSkill({ skill_id, request_id, path, parent_fetch_id, project });
         const { body, correlation, ...meta } = result;
         if (correlation) metricsRegistry.recordFetch(correlation);
         return {

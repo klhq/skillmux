@@ -2,12 +2,14 @@ import type { Database } from "bun:sqlite";
 import type { ObservedFetch } from "./eval";
 import {
   computeStats,
+  decodeFetchRow,
   parseAuditCandidates,
   parseSince,
   queryAuditRows,
   queryAuditRowsById,
   type StatsResponse,
 } from "./stats";
+import { projectColumn } from "./db-audit";
 import type { AuditRow, FetchAuditRow } from "./types";
 
 /**
@@ -62,11 +64,14 @@ export interface AuditExportCounts {
  */
 export function readAuditExport(db: Database, sinceIso: string | null, now: Date = new Date()): AuditExport {
   const lowerBound = sinceIso ?? "";
-  const fetches = db
-    .query(
-      "SELECT id, ts, skill_id, request_id, resolve_audit_id, rank_at_resolve FROM fetch WHERE ts >= ? ORDER BY id ASC",
-    )
-    .all(lowerBound) as FetchAuditRow[];
+  const fetches = (
+    db
+      .query(
+        `SELECT id, ts, skill_id, request_id, resolve_audit_id, rank_at_resolve, ${projectColumn(db, "fetch")} ` +
+          "FROM fetch WHERE ts >= ? ORDER BY id ASC",
+      )
+      .all(lowerBound) as (FetchAuditRow & { project: string | null })[]
+  ).map(decodeFetchRow);
   const file_fetches = db
     .query(
       "SELECT id, ts, skill_id, path, content_sha256, byte_length, request_id, parent_fetch_id FROM file_fetch WHERE ts >= ? ORDER BY id ASC",
@@ -115,10 +120,11 @@ export function serializeAuditExport(data: AuditExport): string {
         degradation_reason: row.degradation_reason ?? null,
         candidates: row.candidates,
         latency_ms: row.latency_ms,
+        project: row.project ?? null,
       }),
     );
   }
-  for (const row of data.fetches) lines.push(JSON.stringify({ kind: "fetch", ...row }));
+  for (const row of data.fetches) lines.push(JSON.stringify({ kind: "fetch", ...row, project: row.project ?? null }));
   for (const row of data.file_fetches) lines.push(JSON.stringify({ kind: "file_fetch", ...row }));
   return lines.join("\n") + "\n";
 }
@@ -230,6 +236,9 @@ export function parseAuditExport(text: string): AuditExport {
         };
         if (r.degraded_from !== null) row.degraded_from = r.degraded_from as AuditRow["degraded_from"];
         if (r.degradation_reason !== null) row.degradation_reason = r.degradation_reason as AuditRow["degradation_reason"];
+        // Exports written before project attribution have no project field.
+        if (r.project !== undefined && !isNullableString(r.project)) throw new ExportParseError(lineNo, `invalid "project"`);
+        if (typeof r.project === "string") row.project = r.project;
         resolves.push(row);
         break;
       }
@@ -242,6 +251,7 @@ export function parseAuditExport(text: string): AuditExport {
           resolve_audit_id: isNullableInteger,
           rank_at_resolve: isNullableInteger,
         });
+        if (r.project !== undefined && !isNullableString(r.project)) throw new ExportParseError(lineNo, `invalid "project"`);
         fetches.push({
           id: r.id as number,
           ts: r.ts as string,
@@ -249,6 +259,7 @@ export function parseAuditExport(text: string): AuditExport {
           request_id: r.request_id as string | null,
           resolve_audit_id: r.resolve_audit_id as number | null,
           rank_at_resolve: r.rank_at_resolve as number | null,
+          ...(typeof r.project === "string" ? { project: r.project } : {}),
         });
         break;
       case "file_fetch":

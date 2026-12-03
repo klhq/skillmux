@@ -97,9 +97,19 @@ Input:
 ```json
 {
   "query": "convert this spreadsheet to a Markdown table",
-  "top_k": 5
+  "top_k": 5,
+  "project": "billing-api"
 }
 ```
+
+`project` is optional on both tools. It names the repository or project
+directory the agent works in, so `skillmux report --by-project` can show which
+skills each project uses. Skillmux keeps only the last path segment of the
+value, lowercased, with spaces and underscores folded to `-`, so a full path
+never reaches the audit log and `Billing_API` and `billing-api` count as one
+project. The argument passes through an MCP gateway like any other, which a
+per-connection setting would not. A fetch without `project` is attributed to
+the project of the resolve its `request_id` names.
 
 Skillmux returns a ranked candidates response:
 
@@ -287,14 +297,16 @@ Each resolve request records:
 - retrieval capability;
 - degradation metadata (`degraded_from`, `degradation_reason`) when degraded;
 - candidates with scores;
-- latency in milliseconds.
+- latency in milliseconds;
+- the normalized `project` label, or null when the caller sent none.
 
 Each fetch request records:
 
 - a `fetch_id`, timestamp, and `skill_id`;
 - the `request_id` supplied by the caller, or null when absent, unknown, or malformed;
 - the originating resolve's audit row id, or null when the fetch is uncorrelated;
-- `rank_at_resolve`: the fetched skill's rank in that resolve's shortlist, or null when the fetch is uncorrelated or the skill was absent from that shortlist.
+- `rank_at_resolve`: the fetched skill's rank in that resolve's shortlist, or null when the fetch is uncorrelated or the skill was absent from that shortlist;
+- the normalized `project` label, or null when the caller sent none.
 
 Each successful attachment read records a separate `file_fetch` row with its
 timestamp, skill ID, path, SHA-256, byte length, optional `request_id`, and

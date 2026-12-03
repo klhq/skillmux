@@ -17,5 +17,6 @@ export function buildAuditRow(row: AuditRow): AuditRow {
   if (row.degradation_reason !== undefined && row.degradation_reason !== null) {
     built.degradation_reason = row.degradation_reason;
   }
+  if (row.project !== undefined) built.project = row.project;
   return built;
 }

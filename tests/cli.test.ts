@@ -2463,6 +2463,32 @@ describe("skillmux report CLI", () => {
     }
   });
 
+  test("--by-project groups usage by the label agents sent, and is a separate view from --placement", async () => {
+    const dbDir = mkdtempSync(join(tmpdir(), "skillmux-report-projects-"));
+    try {
+      const db = openAudit(dbDir);
+      const ts = new Date().toISOString();
+      insertAudit(db, { ts, query: "q", retrieval: "lexical", candidates: [{ skill_id: "sql", score: 1 }], latency_ms: 1, project: "api" });
+      insertFetch(db, { ts, skill_id: "sql", resolve_audit_id: 1, rank_at_resolve: 1 });
+      insertAudit(db, { ts, query: "r", retrieval: "lexical", candidates: [], latency_ms: 1 });
+      db.close();
+      const path = join(dbDir, "audit.sqlite3");
+
+      const human = await runCli("report", "--db", path, "--since", "1d", "--by-project");
+      expect(human.exitCode).toBe(0);
+      expect(human.stdout).toContain("projects: 1 (attributed 1 of 2 resolves, 1 of 1 fetches)");
+      expect(human.stdout).toMatch(/api +resolves 1 +fetches 1 +fetched: sql \(1\)/);
+
+      const json = await runCli("report", "--db", path, "--since", "1d", "--json");
+      expect(JSON.parse(json.stdout).data.projects.map((usage: { project: string | null }) => usage.project)).toEqual(["api", null]);
+
+      const both = await runCli("report", "--db", path, "--since", "1d", "--by-project", "--placement");
+      expect(both.exitCode).toBe(2);
+    } finally {
+      rmSync(dbDir, { recursive: true, force: true });
+    }
+  });
+
   test("an empty --db window names the database and its newest request", async () => {
     const dbDir = mkdtempSync(join(tmpdir(), "skillmux-report-old-db-"));
     const db = openAudit(dbDir);
