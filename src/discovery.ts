@@ -10,10 +10,12 @@ export const DISCOVERY_RULES =
   "falls in a domain you have no loaded skill for, call `resolve_skill` with " +
   "a one-line task description. `resolve_skill` returns a ranked shortlist; " +
   "inspect candidates, fetch one or more relevant skills with `fetch_skill`, " +
-  "or ignore all and proceed normally when none are useful. A fetched skill " +
-  "lists its supporting files in `files`; read one by calling `fetch_skill` " +
-  "again with that `path`, not from the local filesystem, because the skill " +
-  "may live on a remote server.";
+  "or ignore all and proceed normally when none are useful. When you call " +
+  "`fetch_skill` for a candidate, pass that shortlist's `request_id`, so " +
+  "usage reports can tell which shortlists were used. A fetched skill lists " +
+  "its supporting files in `files`; read one by calling `fetch_skill` again " +
+  "with that `path` and the main fetch's `fetch_id` as `parent_fetch_id`, " +
+  "not from the local filesystem, because the skill may live on a remote server.";
 
 /** Dropped where the connection already carries a project label, which wins over the argument. */
 export const PROJECT_RULE =

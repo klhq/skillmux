@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* **mcp:** the discovery rules ask agents to pass a shortlist's `request_id` when they fetch from it, and the main fetch's `fetch_id` as `parent_fetch_id` when they read a supporting file. In a test with Claude Code, an agent passed `project` but no `request_id`, so its fetch could not be tied to its resolve and the acceptance signal and weak matches had nothing to measure. The server sends the new rules on its next start; re-run `skillmux init` to rewrite the managed block in instruction files.
 * **init:** the instructions `init` writes into agent instruction files ask agents to pass `project`, the directory name of the repository they work in, to `resolve_skill` and `fetch_skill`, so `report --by-project` has labels to group by. Re-run `skillmux init` to rewrite the managed block; `--manage-skill` alone does not.
 * **docs:** the built-in `skillmux-manage` skill covers deciding placement from `report --placement`, `--by-project` and weak matches, project groups named by git remote with `project_roots`, installing part of a repository with `--only`, and reading a stdio deployment's usage through `audit export`. Refresh it with `skillmux init --manage-skill --yes`. The guides describe the vault pulls and pushes skillmux now runs, project remotes, and the standalone install of v1.20.4.
 * **eval:** the first line of the human output reads `queries:` instead of `holdout queries:`, because it counts every case. A case with an empty `split` is now rejected.
