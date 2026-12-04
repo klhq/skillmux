@@ -19,6 +19,7 @@ import {
   upsertProject,
   validateManifest,
   writeManifestAtomic,
+  missingGroupError,
 } from "../manifest";
 import {
   MCP_PROJECT_REGISTRABLE_AGENTS,
@@ -35,6 +36,7 @@ import {
 } from "../prompts";
 import { dryRunTag, emitSuccess, isInteractive, unknownSubcommandError } from "../output";
 import { confirmAction, confirmIfNeeded, loadManifestContext } from "./shared";
+import { syncAfterPin, unapprovedPinDirs } from "./sync";
 import { isGlobalFlag } from "../global-flags";
 const PROJECT_INIT_USAGE =
   "usage: skillmux project init [path] [--name <group>] [--skill <id>...] [--agent <id>...] [--register-mcp] [--yes] [--no-sync]";
@@ -146,7 +148,7 @@ export async function runProject(
         ? [args[0] ?? ""]
         : Object.keys(manifest.project ?? {});
     if (subCommand === "show" && !manifest.project?.[names[0]!]) {
-      throw new Error(`[project.${names[0]}] does not exist`);
+      throw missingGroupError(names[0]!);
     }
     const projects = names.map((name) => ({
       name,
@@ -270,10 +272,11 @@ export async function runProject(
     if (!group || skills.length === 0) {
       throw usageError(
         !group ? "missing <group> argument" : "missing <skill_id> argument",
-        `usage: skillmux project ${subCommand} <group> <skill_id>... --yes`,
+        `usage: skillmux project ${subCommand} <group> <skill_id>... --yes [--no-sync]`,
       );
     }
     const yes = args.includes("--yes");
+    const sync = !args.includes("--no-sync");
     const { config, vaultPath, manifestPath, manifest } =
       await loadManifestContext();
     let updated = manifest;
@@ -309,10 +312,28 @@ export async function runProject(
     )
       return;
     writeManifestAtomic(manifestPath, updated);
+    if (!options.isJson) console.log(`${subCommand}: [project.${group}] ${skills.join(", ")}`);
+    // As with core pin: the pin reaches no agent until the links move, so sync now unless
+    // --no-sync asks to batch.
+    const synced = sync ? await syncAfterPin({ config, isJson: options.isJson }) : undefined;
+    // A checkout this machine never synced gets no directory from a pin, so say where it is
+    // missing rather than let synced: true read as delivered.
+    const notApproved = synced ? unapprovedPinDirs(synced, group) : [];
     emitSuccess(
       { isJson: options.isJson },
-      { subcommand: subCommand, group, skill_ids: skills },
-      () => console.log(`${subCommand}: [project.${group}] ${skills.join(", ")}`),
+      {
+        subcommand: subCommand,
+        group,
+        skill_ids: skills,
+        synced: synced !== undefined,
+        not_approved: notApproved,
+        dirs: synced?.dirs ?? [],
+      },
+      () => {
+        for (const dir of notApproved) {
+          console.log(`note: ${dir} was not created; run "skillmux sync --yes" to approve it`);
+        }
+      },
     );
     return;
   }

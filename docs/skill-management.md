@@ -211,7 +211,9 @@ One command can change several skill IDs. Skillmux validates the complete
 change before writing, so a conflict prevents the whole operation. Core stays
 capped at 25 skills by default, which `[core].limit` overrides.
 
-Run `skillmux sync` after a direct pin or unpin command.
+A pin or unpin runs the sync itself, so the change reaches each agent
+directory in one command. Pass `--no-sync` to write the manifest alone when
+batching several pins before one `skillmux sync`.
 
 ## Manage project groups
 
@@ -236,10 +238,14 @@ skillmux project remove-path my-project ~/code/my-project --yes
 
 `attach` and `detach` edit the group's `agents`. The vault shares that list, so
 every machine that runs one of those agents, and has the project checked out,
-gets the project's skills. Create the group with `project init` or `project
-add-path` before pinning.
-Project setup syncs by default. Direct maintenance commands update the
-manifest but leave materialization to the next `skillmux sync`.
+gets the project's skills. Only `project init` creates a group; the other
+commands refuse a group that does not exist.
+
+`project init`, `pin` and `unpin` sync by default, and `--no-sync` turns that
+off. A project directory this machine has never synced still needs its own
+approval, which a pin's `--yes` does not give, so run `skillmux sync --yes`
+once for a new checkout. The other maintenance commands update the manifest
+and leave materialization to the next `skillmux sync`.
 
 ## Synchronize agent directories
 

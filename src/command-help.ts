@@ -142,8 +142,8 @@ usage:
   skillmux project remove-path <group> [path] --yes
   skillmux project add-remote <group> [remote|path] --yes
   skillmux project remove-remote <group> [remote|path] --yes
-  skillmux project pin <group> <skill_id>... --yes
-  skillmux project unpin <group> <skill_id>... --yes
+  skillmux project pin <group> <skill_id>... --yes [--no-sync]
+  skillmux project unpin <group> <skill_id>... --yes [--no-sync]
   skillmux project attach <group> --agent <id>... --yes
   skillmux project detach <group> --agent <id>... --yes
 
@@ -151,6 +151,12 @@ A project lists the agents that should see its skills in
 [project.<group>].agents, shared through the vault. On each machine the
 group's skills land in <path>/<dir> for every configured agent directory
 one of those agents reads; a machine without any of them skips the group.
+
+Only project init creates a group. pin and unpin run a full sync afterwards,
+like core pin; --no-sync writes the manifest alone, for batching several pins
+before one sync. A project directory this machine has never synced still needs
+its own approval: the pin names it under not_approved, and "skillmux sync
+--yes" creates it.
 
 A group names its projects by path, or by git remote (host/owner/name, such
 as github.com/klhq/skillmux). A remote matches every checkout of it found

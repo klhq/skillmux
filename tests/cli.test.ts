@@ -1052,6 +1052,124 @@ describe("skillmux core CLI", () => {
     resetCliHome();
   });
 
+  // A project group in a fresh temp checkout. With `synced`, sync has already created its pin
+  // directory, so the pin's own sync may write into it.
+  async function projectGroup(
+    skills: string[],
+    { synced = true, extra = [] as string[] } = {},
+  ): Promise<string> {
+    resetCliHome();
+    const repo = mkdtempSync(join(tmpdir(), "skillmux-cli-project-pin-"));
+    writeFileSync(
+      join(vaultDir, "skillmux.toml"),
+      [
+        `[core]`, `skills = []`, ``,
+        `[project.demo]`, `paths = ["${repo}"]`, `skills = ${JSON.stringify(skills)}`, `agents = ["claude-code"]`,
+        ...extra,
+      ].join("\n"),
+    );
+    if (synced) await runWithAgents(["claude-code"], "sync", "--yes");
+    return repo;
+  }
+
+  function cleanProject(repo: string): void {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(join(vaultDir, "skillmux.toml"), { force: true });
+    resetCliHome();
+  }
+
+  test("project pin --yes syncs, so the pin reaches the project directory in one command", async () => {
+    const repo = await projectGroup(["first-skill"]);
+    try {
+      const result = await runWithAgents(["claude-code"], "project", "pin", "demo", "second-skill", "--yes", "--json");
+
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(join(repo, ".claude", "skills", "second-skill", "SKILL.md"))).toBe(true);
+      const data = JSON.parse(result.stdout).data;
+      expect(data.synced).toBe(true);
+      expect(data.not_approved).toEqual([]);
+
+      const unpinned = await runWithAgents(["claude-code"], "project", "unpin", "demo", "second-skill", "--yes");
+      expect(unpinned.exitCode).toBe(0);
+      expect(existsSync(join(repo, ".claude", "skills", "second-skill"))).toBe(false);
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project pin --no-sync writes the manifest and leaves the project directory alone", async () => {
+    const repo = await projectGroup(["first-skill"]);
+    try {
+      const result = await runWithAgents(["claude-code"], "project", "pin", "demo", "second-skill", "--yes", "--no-sync");
+
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(join(vaultDir, "skillmux.toml"), "utf-8")).toContain("second-skill");
+      expect(existsSync(join(repo, ".claude", "skills", "second-skill"))).toBe(false);
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project pin names a checkout it could not create a directory in, rather than claim delivery", async () => {
+    const repo = await projectGroup([], { synced: false });
+    try {
+      const json = await runWithAgents(["claude-code"], "project", "pin", "demo", "first-skill", "--yes", "--json");
+      expect(json.exitCode).toBe(0);
+      const pinDir = join(repo, ".claude", "skills");
+      expect(JSON.parse(json.stdout).data.not_approved).toEqual([pinDir]);
+      expect(existsSync(pinDir)).toBe(false);
+
+      const text = await runWithAgents(["claude-code"], "project", "pin", "demo", "second-skill", "--yes");
+      expect(text.stdout).toContain(`${pinDir} was not created; run "skillmux sync --yes"`);
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project pin passes on the sync's warnings", async () => {
+    // A group named only by remote, on a machine with no project_roots, reaches no checkout.
+    const repo = await projectGroup([], {
+      synced: false,
+      extra: [``, `[project.remote-only]`, `remotes = ["github.com/acme/remote-only"]`, `skills = []`, `agents = ["claude-code"]`],
+    });
+    try {
+      const result = await runWithAgents(["claude-code"], "project", "pin", "remote-only", "first-skill", "--yes");
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain("sets no project_roots");
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project pin says the manifest was saved when its sync fails", async () => {
+    const repo = await projectGroup(["first-skill"], { synced: false });
+    try {
+      // A file where the pin directory belongs: it exists, so no approval is asked, and sync fails.
+      mkdirSync(join(repo, ".claude"), { recursive: true });
+      writeFileSync(join(repo, ".claude", "skills"), "not a directory");
+
+      const result = await runWithAgents(["claude-code"], "project", "pin", "demo", "second-skill", "--yes");
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("the manifest was saved, but sync failed");
+      expect(readFileSync(join(vaultDir, "skillmux.toml"), "utf-8")).toContain("second-skill");
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project pin into a missing group names project init", async () => {
+    writeManifest([]);
+    try {
+      const result = await runCli("project", "pin", "nope", "first-skill", "--yes");
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain('create it with "skillmux project init <path> --name nope"');
+    } finally {
+      rmSync(join(vaultDir, "skillmux.toml"), { force: true });
+    }
+  });
+
   test("core pin --yes creates a configured agent's directory on its first sync", async () => {
     resetCliHome();
     writeManifest(["first-skill"]);

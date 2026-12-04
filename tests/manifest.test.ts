@@ -337,19 +337,7 @@ skills = ["writing-clearly"]
 });
 
 describe("pinProject", () => {
-  test("creates a new [project.*] group with the given paths and skill_id", () => {
-    const manifest = parseManifest(`
-[core]
-skills = []
-
-`);
-
-    const updated = pinProject(manifest, "terraform-plans", "infra", ["~/workspace/infra"]);
-
-    expect(updated.project?.infra).toEqual({ paths: ["~/workspace/infra"], skills: ["terraform-plans"], agents: [] });
-  });
-
-  test("throws when the group does not exist and no --path was given", () => {
+  test("throws when the group does not exist, naming project init as the way to create it", () => {
     const manifest = parseManifest(`
 [core]
 skills = []
@@ -357,7 +345,7 @@ skills = []
 `);
 
     expect(() => pinProject(manifest, "terraform-plans", "infra")).toThrow(
-      /group "infra" does not exist.*--path/,
+      'create it with "skillmux project init <path> --name infra"',
     );
   });
 
@@ -377,30 +365,18 @@ skills = ["terraform-plans"]
     expect(updated.project?.infra?.skills).toEqual(["terraform-plans", "another-skill"]);
   });
 
-  test("throws when --path is passed for an already-existing group", () => {
-    const manifest = parseManifest(`
-[core]
-skills = []
-
-[project.infra]
-paths = ["~/workspace/infra"]
-skills = ["terraform-plans"]
-
-`);
-
-    expect(() => pinProject(manifest, "another-skill", "infra", ["~/workspace/other"])).toThrow(
-      /group "infra" already exists/,
-    );
-  });
-
   test("throws when the skill_id is already pinned elsewhere", () => {
     const manifest = parseManifest(`
 [core]
 skills = ["writing-clearly"]
 
+[project.infra]
+paths = ["~/workspace/infra"]
+skills = []
+
 `);
 
-    expect(() => pinProject(manifest, "writing-clearly", "infra", ["~/workspace/infra"])).toThrow(
+    expect(() => pinProject(manifest, "writing-clearly", "infra")).toThrow(
       /already pinned/,
     );
   });
@@ -412,7 +388,7 @@ skills = []
 
 `);
 
-    expect(() => pinProject(manifest, "some-skill", "Bad Group!", ["~/workspace/x"])).toThrow(
+    expect(() => pinProject(manifest, "some-skill", "Bad Group!")).toThrow(
       /invalid group name/,
     );
   });

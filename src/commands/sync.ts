@@ -67,10 +67,11 @@ async function confirmNewProjectDir(
   label: string,
   dir: string,
   yes: boolean,
+  interactive: boolean,
   log: (line: string) => void,
 ): Promise<boolean> {
   if (yes) return true;
-  if (!isInteractive()) {
+  if (!interactive) {
     log(
       `${label}: skipped — ${dir} does not exist yet; creating it requires approval. Re-run "skillmux sync --yes", or run "skillmux sync" interactively, once you've confirmed this project path is expected.`,
     );
@@ -110,6 +111,11 @@ export interface ExecuteSyncOptions {
   restoreMonolith?: boolean;
   /** Approves creating project pin directories this machine has not synced before. */
   yes?: boolean;
+  /**
+   * Whether an unapproved new project directory may be asked about. Defaults to a terminal check;
+   * a --json caller passes false, since a prompt would land in its JSON output.
+   */
+  interactive?: boolean;
   /** Where per-directory progress lines go. Omit to run silently, as a --json caller must. */
   log?: (line: string) => void;
   warn?: (line: string) => void;
@@ -121,6 +127,38 @@ export interface ExecuteSyncResult {
   manifestFound: boolean;
   notes: string[];
   dirs: SyncDirSummary[];
+}
+
+/**
+ * The sync a pin or unpin runs after writing the manifest. It is a full sync, as `skillmux sync`
+ * would run. The pin's --yes is not forwarded: it approves the pin, not creating a project directory
+ * this machine has never synced. The manifest is already written when this runs, so a failure says
+ * so, or a retry would only meet "already pinned".
+ */
+export async function syncAfterPin(options: { config: Config; isJson: boolean }): Promise<ExecuteSyncResult> {
+  try {
+    return await executeSync({
+      config: options.config,
+      interactive: !options.isJson && isInteractive(),
+      log: options.isJson ? undefined : (line: string) => console.log(line),
+      warn: options.isJson ? undefined : (line: string) => warn(line),
+    });
+  } catch (error) {
+    throw new Error(
+      `the manifest was saved, but sync failed; fix the reported issue and run "skillmux sync": ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+/** Pin directories of a group that the sync skipped for want of approval. */
+export function unapprovedPinDirs(result: ExecuteSyncResult, group: string): string[] {
+  return result.dirs.flatMap((dir) =>
+    (dir.projects ?? [])
+      .filter((project) => project.status === "skipped_not_approved" && project.groups.includes(group))
+      .map((project) => project.pin_dir),
+  );
 }
 
 export const NO_AGENTS_NOTE =
@@ -138,6 +176,7 @@ function label(dir: string, agents: readonly string[]): string {
  */
 export async function executeSync(options: ExecuteSyncOptions = {}): Promise<ExecuteSyncResult> {
   const { dryRun = false, restoreMonolith = false, yes = false } = options;
+  const interactive = options.interactive ?? isInteractive();
   const log = options.log ?? (() => {});
   const warnLine = options.warn ?? (() => {});
   const config = options.config ?? (await loadConfig());
@@ -223,7 +262,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       }
       const approvedDirs = new Set<string>();
       for (const [pinDir, groups] of dirGroups) {
-        if (dryRun || existsSync(pinDir) || (await confirmNewProjectDir(`${groups.join(", ")} -> ${pinDir}`, pinDir, yes, log))) {
+        if (dryRun || existsSync(pinDir) || (await confirmNewProjectDir(`${groups.join(", ")} -> ${pinDir}`, pinDir, yes, interactive, log))) {
           approvedDirs.add(pinDir);
         } else {
           unapproved.push({ groups, pinDir });
@@ -329,6 +368,7 @@ export async function runSync(args: string[]): Promise<void> {
     dryRun,
     restoreMonolith,
     yes,
+    interactive: !isJson && isInteractive(),
     config,
     log,
     warn: isJson ? undefined : (line: string) => warn(line),
