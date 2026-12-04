@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { loadConfig } from "../src/config";
@@ -26,7 +27,7 @@ describe("embedding pooling", () => {
 
 describe("pooling configuration", () => {
   async function loadToml(content: string) {
-    const path = `/tmp/skillmux-pooling-${crypto.randomUUID()}.toml`;
+    const path = `${tmpdir()}/skillmux-pooling-${crypto.randomUUID()}.toml`;
     await Bun.write(path, content);
     try {
       return await loadConfig(path);

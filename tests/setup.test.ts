@@ -6,7 +6,7 @@ import { inspectVault } from "../src/setup";
 
 describe("inspectVault", () => {
   test("reports a missing vault with an actionable diagnostic", () => {
-    const path = `/tmp/skillmux-missing-vault-${crypto.randomUUID()}`;
+    const path = `${tmpdir()}/skillmux-missing-vault-${crypto.randomUUID()}`;
 
     expect(inspectVault(path)).toEqual({
       path,
