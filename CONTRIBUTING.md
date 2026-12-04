@@ -66,6 +66,7 @@ bun test tests/onnx-clients.test.ts
 - Unit tests belong in the `tests/` directory and should be named `*.test.ts`.
 - Ensure new features have accompanying tests.
 - For local ONNX inference, verify tests work offline or use cached models.
+- Create temporary files under `tmpdir()`, never a hard-coded `/tmp`. The test preload points `TMPDIR` at a directory of its own and deletes it when the tests end; under `--parallel` each test file gets one. A child process sees it only if it inherits `process.env`: `node:child_process`, `Bun.$`, or `Bun.spawn` with `env: process.env`. A run cut short leaves its directory behind, and the next run removes it once it is six hours old. Set `SKILLMUX_KEEP_TEST_TMP=1` to keep the directory for inspection; its path is printed at the end.
 
 ## Docker Builds
 

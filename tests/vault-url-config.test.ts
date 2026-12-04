@@ -1,8 +1,9 @@
+import { tmpdir } from "node:os";
 import { afterAll, beforeAll, afterEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 
 const originalHome = process.env.HOME;
-const fakeHome = `/tmp/fake-home-${crypto.randomUUID()}`;
+const fakeHome = `${tmpdir()}/fake-home-${crypto.randomUUID()}`;
 
 beforeAll(() => {
   process.env.HOME = fakeHome;
@@ -13,7 +14,7 @@ import { loadConfig } from "../src/config";
 const files: string[] = [];
 
 async function configFile(content: string): Promise<string> {
-  const path = `/tmp/skillmux-config-${crypto.randomUUID()}.toml`;
+  const path = `${tmpdir()}/skillmux-config-${crypto.randomUUID()}.toml`;
   files.push(path);
   await Bun.write(path, content);
   return path;
