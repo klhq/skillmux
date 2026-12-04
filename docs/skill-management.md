@@ -252,7 +252,11 @@ the current Git root by default, and records its `origin` remote. One checkout
 can belong to several groups; its directory then holds the union of their
 skills, and sync names the group that asked for each one. `skillmux doctor`
 reports paths and remotes that do not resolve on this machine under
-`project_paths`. See [project roots](configuration.md#project-roots).
+`project_paths`. `add-remote` and `remove-remote` only edit the manifest, so
+run `skillmux sync` afterwards. The first remote in a manifest is a key that
+older skillmux releases reject, and the command says so in a note; upgrade
+every machine that syncs the vault first. See
+[project roots](configuration.md#project-roots).
 
 `attach` and `detach` edit the group's `agents`. The vault shares that list, so
 every machine that runs one of those agents, and has the project checked out,

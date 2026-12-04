@@ -235,7 +235,11 @@ machine where it clones projects, then record the repository's remote:
 ```sh
 skillmux config set project_roots "~/code" --context local
 skillmux project add-remote my-project ~/code/my-project --yes
+skillmux sync --yes
 ```
+
+`add-remote` only records the remote, so the sync links the checkouts it
+finds.
 
 Continue with [Managing skills](skill-management.md) for pinning, directory
 ownership, overlays, recovery, and using routing data to decide what to pin.
@@ -346,8 +350,9 @@ checkout is its physical copy; on one machine, `~/skills` can be both:
 
 Git carries the vault between checkouts. Set `vault_url` on each agent
 machine so `skillmux sync` clones or fast-forwards its checkout, and let the
-server pull its own with `vault_pull_interval`, or push to it with `skillmux
-vault push` when the vault has no git remote. See
+server pull its own with `vault_pull_interval`. When the vault has no git
+remote, enable `server.admin.vault_push` on the server and push to it with
+`skillmux vault push`, which replaces its skills with the local vault's. See
 [Deployment](deployment.md#native-pins-with-shared-retrieval).
 
 ## Next steps

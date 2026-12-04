@@ -29,7 +29,8 @@ each agent machine for the Skillmux CLI, and a checkout on the server for
 Skillmux server. Git carries the vault between them. With `vault_url` set,
 `skillmux sync` clones or fast-forwards the agent machine's checkout, a server
 with `vault_pull_interval` pulls its own, and a server whose vault has no git
-remote can receive `skillmux vault push`. Skillmux never merges, rebases, or
+remote can enable `server.admin.vault_push` to receive `skillmux vault push`,
+which replaces its skills with the local vault's. Skillmux never merges, rebases, or
 pushes to the vault's git remote.
 
 Skillmux commands interact with the configured vault checkout in two ways:

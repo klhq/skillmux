@@ -90,7 +90,8 @@ delivers the checkout already on disk, and exits non-zero:
 - a detached HEAD, or a branch without an upstream.
 
 The error names the checkout and how to fix it. An unreachable remote only
-warns. Without `vault_url`, update the checkout with Git yourself, then rerun
+warns, and while it stays unreachable a detached HEAD or a missing upstream is
+not reported. Without `vault_url`, update the checkout with Git yourself, then rerun
 `skillmux sync`. A server pulls its own checkout only with
 `vault_pull_interval`; see [server pulls](configuration.md#server-pulls).
 
@@ -190,7 +191,10 @@ paths that do not exist on this machine, remotes with no checkout under
 - If a directory moved or a repository was renamed, record its remote with
   `skillmux project add-remote <group> <path> --yes`, so the group follows it.
 - If a pin lists the directory under `not_approved`, this machine has never
-  synced that checkout. Run `skillmux sync --yes` once to approve it.
+  synced that checkout.
+
+Neither command syncs, and a checkout this machine has not synced before needs
+approval, so finish with `skillmux sync --yes`.
 
 ### A local-overlay skill cannot be pinned
 
@@ -234,8 +238,11 @@ Exports carry raw user queries, so keep the file private.
 
 If `report --by-project` puts most calls under no project, the agents are not
 naming one. Let the connection carry the label instead of relying on the
-model: for Claude Code, `skillmux project init <path> --register-mcp` writes a
-project `.mcp.json` that sets it. Otherwise set `SKILLMUX_PROJECT` for a stdio
+model. For Claude Code, `skillmux project init <path> --name <group> --agent
+claude-code --register-mcp --yes` writes a project `.mcp.json` that sets it;
+name the existing group, or init creates a new one. It does not replace an
+existing `skillmux` entry, so remove that first with `claude mcp remove -s
+project skillmux`. Otherwise set `SKILLMUX_PROJECT` for a stdio
 server, or send the `X-Skillmux-Project` header or `?project=` to an HTTP
 server; see [MCP routing](mcp-routing.md).
 

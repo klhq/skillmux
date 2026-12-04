@@ -216,7 +216,7 @@ Give the calling client these rules:
 3. If a relevant candidate exists, call `fetch_skill` with its `skill_id` to retrieve complete instructions, passing back the resolve's `request_id` when the client retains it.
 4. If no candidate is relevant (or `candidates` is empty), continue under your normal workflow.
 5. Read a supporting file by calling `fetch_skill` again with its `path` from `files`, not from the local filesystem, because the vault may be on another machine.
-6. Pass `project`, the name of the repository being worked in, on both tools, unless the connection already carries a label.
+6. Pass `project`, the name of the directory of the repository being worked in, on both tools, unless the connection already carries a label. `project init --register-mcp` labels connections with the same directory name, so both sources agree.
 
 Passing `request_id` and `project` is optional and never required for
 delivery. `request_id` lets Skillmux measure whether a returned shortlist was

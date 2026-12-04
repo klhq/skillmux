@@ -79,6 +79,8 @@ Each `sync` behaves as follows:
   delivers the clone already on disk, and exits non-zero. It never merges,
   rebases, or discards local work.
 - If the remote is unreachable, sync warns and delivers the clone on disk.
+  Uncommitted changes and local commits are still errors, but a detached HEAD
+  or a missing upstream is reported only once the remote can be reached.
 - If `agents` is empty, sync does not clone or pull, because there is nothing to
   deliver skills to.
 

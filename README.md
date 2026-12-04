@@ -29,8 +29,10 @@ on the server, where Skillmux server exposes HTTP MCP. See
 
 Git carries the vault between checkouts, and Skillmux can drive it. With
 `vault_url` set, `skillmux sync` clones the agent machine's checkout or
-fast-forwards it. A server can pull its own checkout on an interval, or
-receive `skillmux vault push` when the vault has no git remote. Skillmux never
+fast-forwards it. A server can pull its own checkout on an interval. When
+the vault has no git remote, a server that enables
+`server.admin.vault_push` can receive `skillmux vault push`, which replaces
+the server's skills with the local vault's. Skillmux never
 merges, rebases, or pushes to the vault's git remote; see
 [vault remote](docs/configuration.md#vault-remote).
 
@@ -255,14 +257,16 @@ skillmux scan ~/skills
 skillmux outdated
 skillmux core pin csv-formatter --yes
 skillmux project pin my-project code-context --yes
-skillmux project add-remote my-project --yes
+skillmux project add-remote my-project ~/code/my-project --yes
 skillmux skill which csv-formatter
 skillmux report --since 30d --placement
 skillmux report --since 30d --by-project
 ```
 
-Pins sync themselves. A project group can name its repository by git remote,
-so it follows the checkout through renames and onto other machines. The
+`core pin` and `project pin` sync themselves. A project group can name its
+repository by git remote, so it follows the checkout through renames and onto
+other machines; run `skillmux sync` after `add-remote` to link the checkouts
+it finds. The
 report shows which skills agents actually fetch, per tier and per project, so
 you can decide what to pin.
 
@@ -306,7 +310,8 @@ Read [MCP routing](docs/mcp-routing.md) for transports, client instructions, ret
 | --- | --- | --- |
 | Claude Code (`claude-code`) | `~/.claude/skills` | Yes |
 | Codex (`codex`) | `$CODEX_HOME/skills` or `~/.codex/skills` | Yes |
-| Pi (`pi`), Amp (`amp`) | Shared `~/.agents/skills` | Yes |
+| Pi (`pi`) | Shared `~/.agents/skills` | Yes |
+| Amp (`amp`) | Shared `~/.agents/skills` | Local stdio only |
 | OpenCode, GitHub Copilot, Windsurf, Goose, Hermes, DeepSeek Harness, OpenClaw, Cursor, Factory Droid, Junie, Roo Code, omp | Shared `~/.agents/skills` | No, register in the agent |
 | Grok Build (`grok-build`) | `~/.grok/skills` | No, register in the agent |
 | Kiro (`kiro`) | `~/.kiro/skills`, IDE only | No, register in the agent |

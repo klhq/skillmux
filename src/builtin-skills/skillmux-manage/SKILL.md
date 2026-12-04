@@ -32,7 +32,7 @@ Read the usage before moving a skill between tiers. `--since` takes a window suc
 skillmux report --since 30d --placement --json
 ```
 
-`data.placement.skills` gives each skill's `placement`, `candidate_count` (times it was shortlisted), `fetch_count` and last use. Its `flag` is the suggestion:
+Check `data.placement.fetch_counts_available` first. When it is false, the source predates fetch counts, so no skill gets a flag; tell the user the suggestions are unavailable rather than that nothing needs changing. `data.placement.skills` gives each skill's `placement`, `candidate_count` (times it was shortlisted), `fetch_count` and last use. Its `flag` is the suggestion:
 
 - `fetched_often`: an MCP-only skill fetched at least `frequent_fetches` times. Suggest pinning it, to core if many projects use it and to a project group if one does.
 - `no_routed_use`: a pinned skill that MCP never shortlisted or fetched. Native use is not recorded, so ask the user before unpinning it.
@@ -87,7 +87,7 @@ skillmux config set project_roots "~/code,~/work" --context local --dry-run --js
 skillmux project add-remote <group> <path-or-remote> --dry-run --json
 ```
 
-`add-remote` takes a remote (`host/owner/name` or a clone URL) or a checkout, and defaults to the current Git root. `project_roots` belongs to this machine, so set it with `--context local` even when a remote context is the default. One checkout may belong to several groups; sync links the union of their skills.
+`add-remote` takes a remote (`host/owner/name` or a clone URL) or a checkout, and defaults to the current Git root, so pass the checkout explicitly. Relay every entry of `data.notes` to the user. The first remote in a manifest makes older skillmux releases reject it, so confirm that every machine syncing the vault is upgraded before running it with `--yes`. `add-remote` does not sync: run `skillmux sync --dry-run`, then `skillmux sync --yes` once the user agrees. `project_roots` belongs to this machine, so set it with `--context local` even when a remote context is the default. One checkout may belong to several groups; sync links the union of their skills.
 
 ## Install and update
 
