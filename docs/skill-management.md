@@ -234,7 +234,25 @@ skillmux project attach my-project --agent claude-code --agent codex --yes
 skillmux project unpin my-project code-context --yes
 skillmux project detach my-project --agent codex --yes
 skillmux project remove-path my-project ~/code/my-project --yes
+skillmux project add-remote my-project ~/code/my-project --yes
+skillmux project remove-remote my-project github.com/acme/my-project --yes
 ```
+
+A group can name its repository by git remote as well as by path. A remote
+follows the repository through renames and onto machines that clone it
+elsewhere, because each machine finds its checkouts under the `project_roots`
+in its own `config.toml`:
+
+```sh
+skillmux config set project_roots "~/code,~/work" --context local
+```
+
+`add-remote` takes a remote (`host/owner/name` or a clone URL) or a checkout,
+the current Git root by default, and records its `origin` remote. One checkout
+can belong to several groups; its directory then holds the union of their
+skills, and sync names the group that asked for each one. `skillmux doctor`
+reports paths and remotes that do not resolve on this machine under
+`project_paths`. See [project roots](configuration.md#project-roots).
 
 `attach` and `detach` edit the group's `agents`. The vault shares that list, so
 every machine that runs one of those agents, and has the project checked out,

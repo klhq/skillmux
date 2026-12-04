@@ -26,8 +26,11 @@ The default vault checkout path is `~/skills`. Set `vault_path` in
 machine, `~/skills` can be both the vault source of truth and its checkout.
 In a shared topology, use a Git-backed vault source of truth, a checkout on
 each agent machine for the Skillmux CLI, and a checkout on the server for
-Skillmux server. Skillmux does not pull, push, replicate, or determine
-freshness between checkouts; Git and the deployment process own those jobs.
+Skillmux server. Git carries the vault between them. With `vault_url` set,
+`skillmux sync` clones or fast-forwards the agent machine's checkout, a server
+with `vault_pull_interval` pulls its own, and a server whose vault has no git
+remote can receive `skillmux vault push`. Skillmux never merges, rebases, or
+pushes to the vault's git remote.
 
 Skillmux commands interact with the configured vault checkout in two ways:
 
@@ -150,7 +153,7 @@ undoing an adopted directory.
 
 A project group connects:
 
-- one or more local project paths;
+- the project's checkouts, named by path, by git remote, or both;
 - a set of skill IDs;
 - the agents that should see those skills.
 
@@ -160,6 +163,18 @@ directory's path relative to your home directory, for example
 from several machines. Sync skips paths that do not exist on the current
 machine, and pins the group only into directories that this machine's own
 agents read.
+
+A remote such as `github.com/acme/billing` names the repository rather than a
+directory. Each machine lists the directories it clones into as
+`project_roots` in its own `config.toml`, and sync finds the checkouts of each
+remote under them. The group then survives a renamed directory and a different
+layout on another machine. One checkout can belong to several groups, and its
+directory holds the union of their skills.
+
+Agents can name the project they work in when they call `resolve_skill` and
+`fetch_skill`, or the MCP connection can carry it. `skillmux report
+--by-project` then shows which skills each project uses, which is how you
+decide what a group should pin.
 
 ## Local vault overlays
 

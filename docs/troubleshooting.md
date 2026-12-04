@@ -81,10 +81,18 @@ want a system-wide installation.
 
 ### Checkouts are out of date
 
-Skillmux reads the configured vault checkout; it does not pull, push,
-replicate, or determine freshness between checkouts. Update the Git-backed
-vault source of truth and use your Git or deployment process to update the
-affected checkout, then rerun `skillmux index` or `skillmux sync` as needed.
+With `vault_url` set, `skillmux sync` fast-forwards the checkout before it
+syncs. It never merges or discards local work, so it reports these as errors,
+delivers the checkout already on disk, and exits non-zero:
+
+- uncommitted changes in the vault;
+- local commits the remote does not have;
+- a detached HEAD, or a branch without an upstream.
+
+The error names the checkout and how to fix it. An unreachable remote only
+warns. Without `vault_url`, update the checkout with Git yourself, then rerun
+`skillmux sync`. A server pulls its own checkout only with
+`vault_pull_interval`; see [server pulls](configuration.md#server-pulls).
 
 ### Vault path does not exist
 
@@ -170,6 +178,20 @@ refuses a manifest that still has `[targets.*]` tables. Follow
 machine's agents in its `config.toml`, move project attachments to
 `[project.<group>].agents`, and delete the `[targets.*]` tables.
 
+### A project's skills are missing
+
+Run `skillmux doctor --json` and read the `project_paths` check. It names
+paths that do not exist on this machine, remotes with no checkout under
+`project_roots`, and listed paths a remote could replace. Then:
+
+- If a group lists remotes and sync warns that no `project_roots` is set, add
+  the directories you clone into:
+  `skillmux config set project_roots "~/code" --context local`.
+- If a directory moved or a repository was renamed, record its remote with
+  `skillmux project add-remote <group> <path> --yes`, so the group follows it.
+- If a pin lists the directory under `not_approved`, this machine has never
+  synced that checkout. Run `skillmux sync --yes` once to approve it.
+
 ### A local-overlay skill cannot be pinned
 
 Core and project pins must exist in the configured `vault_path` checkout. Copy
@@ -195,6 +217,27 @@ review. If the shortlist is empty (`candidates: []`) or missing an expected skil
   `skillmux eval --cases <file> --json > before.json` before the edit and
   `skillmux eval --cases <file> --baseline before.json` after it (see
   [Ranking evaluation](cli.md#ranking-evaluation-skillmux-eval)).
+
+### The report shows no usage
+
+A report with no resolves or fetches in the window warns which database,
+export, or server it read, and whether that database holds records outside
+the window. Read the usage where routing runs:
+
+- a shared server: `skillmux report --context <name> --since 7d`;
+- another database on this machine: `skillmux report --db <path> --since 7d`;
+- a stdio server inside a container: run `skillmux audit export --since 7d
+  --out usage.jsonl` where its database lives, then `skillmux report --from
+  usage.jsonl --since 7d`.
+
+Exports carry raw user queries, so keep the file private.
+
+If `report --by-project` puts most calls under no project, the agents are not
+naming one. Let the connection carry the label instead of relying on the
+model: for Claude Code, `skillmux project init <path> --register-mcp` writes a
+project `.mcp.json` that sets it. Otherwise set `SKILLMUX_PROJECT` for a stdio
+server, or send the `X-Skillmux-Project` header or `?project=` to an HTTP
+server; see [MCP routing](mcp-routing.md).
 
 ### Server reports lexical mode
 

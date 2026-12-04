@@ -74,9 +74,11 @@ Each `sync` behaves as follows:
   `git pull --ff-only`.
 - If its `origin` is anything else, sync stops with an error naming both URLs
   and changes nothing.
-- If the checkout has uncommitted changes, has diverged from the remote, or the
-  remote is unreachable, sync warns and delivers the clone already on disk. It
-  never merges, rebases, or discards local work.
+- If the checkout has uncommitted changes, has commits the remote lacks, is on
+  a detached HEAD, or its branch has no upstream, sync reports an error, still
+  delivers the clone already on disk, and exits non-zero. It never merges,
+  rebases, or discards local work.
+- If the remote is unreachable, sync warns and delivers the clone on disk.
 - If `agents` is empty, sync does not clone or pull, because there is nothing to
   deliver skills to.
 

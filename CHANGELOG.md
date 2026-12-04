@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* **docs:** the built-in `skillmux-manage` skill covers deciding placement from `report --placement`, `--by-project` and weak matches, project groups named by git remote with `project_roots`, installing part of a repository with `--only`, and reading a stdio deployment's usage through `audit export`. Refresh it with `skillmux init --manage-skill --yes`. The instructions `init` writes ask agents to pass `project` to `resolve_skill` and `fetch_skill`. The guides describe the vault pulls and pushes skillmux now runs, project remotes, and the standalone install of v1.20.4.
 * **eval:** the first line of the human output reads `queries:` instead of `holdout queries:`, because it counts every case. A case with an empty `split` is now rejected.
 
 ### Fixed

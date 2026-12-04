@@ -371,7 +371,9 @@ export const DISCOVERY_PARAGRAPH =
   "relevant skills with `fetch_skill`, or ignore all and proceed normally " +
   "when none are useful. A fetched skill lists its supporting files in " +
   "`files`; read one by calling `fetch_skill` again with that `path`, not " +
-  "from the local filesystem, because the skill may live on a remote server.";
+  "from the local filesystem, because the skill may live on a remote server. " +
+  "Pass `project` with the name of the repository you are working in, so " +
+  "usage reports can show which skills each project uses.";
 
 export const MCP_REGISTRATION_SNIPPET = JSON.stringify(
   { mcpServers: { "skillmux": { command: "skillmux", args: ["serve"] } } },

@@ -64,17 +64,17 @@ list, so the platform regains local inference as soon as upstream restores it.
 
 Every release also attaches one executable per platform, which skips package
 managers entirely. This example selects the right Linux or macOS build for
-your architecture, downloads the pinned `v1.13.2` release, verifies the
+your architecture, downloads the pinned `v1.20.4` release, verifies the
 SHA-256 digest published for that release, and installs to the user-writable
 default `~/.local/bin`:
 
 ```sh
-version=v1.13.2
+version=v1.20.4
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64|Linux-amd64) asset=skillmux-linux-amd64; sha256=10226fc2515469fdbbaad14a3822257a2b679a4ecc4e03f0d14c550fbf461a15 ;;
-  Linux-aarch64|Linux-arm64) asset=skillmux-linux-arm64; sha256=844b963b79ae444eb45ea1a044dfd3062348cbf3ca045010c2e8d141dfdade9a ;;
-  Darwin-arm64) asset=skillmux-darwin-arm64; sha256=5276efdaf9703dc9607c4034c132f24941d3ea52a891ade9ee3ab3a7b1786b99 ;;
-  Darwin-x86_64) asset=skillmux-darwin-x64; sha256=3ebd34dd9e3056b5a3b99dd12b9003f9369eb6d14ccbd1ba43d778f3179558e9 ;;
+  Linux-x86_64|Linux-amd64) asset=skillmux-linux-amd64; sha256=0d00517f55b3e28fc8eab421c7fb21e750f2a8c04ce33e6718e794a19672715b ;;
+  Linux-aarch64|Linux-arm64) asset=skillmux-linux-arm64; sha256=2fed102f6a9f03f7cd014a6f9c0995ff2e6eaf0a739a9bd46d6ef4c779b8c8a3 ;;
+  Darwin-arm64) asset=skillmux-darwin-arm64; sha256=b7b6385efd50f0cf344e281e08d01111b7127133eab82b992ee227043a496145 ;;
+  Darwin-x86_64) asset=skillmux-darwin-x64; sha256=76141aafd1776b832416c24440200f6ef2aab84c6bc12d6f3e0acb7b8ed1ff16 ;;
   *) echo "Unsupported platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 bin_dir="${SKILLMUX_BIN_DIR:-$HOME/.local/bin}"
@@ -92,7 +92,7 @@ macOS ships `shasum` instead of `sha256sum` and its `install` lacks GNU's `-D`
 flag, so the snippet detects the former and creates the target directory
 itself instead of relying on the latter. On Windows, install with npm, bun, or
 npx instead, or download `skillmux-win32-x64.exe` directly from the
-[release page](https://github.com/klhq/skillmux/releases/tag/v1.13.2).
+[release page](https://github.com/klhq/skillmux/releases/tag/v1.20.4).
 
 Ensure `~/.local/bin` is on `PATH`. To use another user-writable location, set
 `SKILLMUX_BIN_DIR` before the command. A system-wide installation is an
@@ -104,7 +104,7 @@ If you want GitHub build-provenance verification, use the GitHub CLI instead.
 This keeps the same pinned release and user-writable install location:
 
 ```sh
-version=v1.13.2
+version=v1.20.4
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64|Linux-amd64) asset=skillmux-linux-amd64 ;;
   Linux-aarch64|Linux-arm64) asset=skillmux-linux-arm64 ;;
@@ -229,8 +229,16 @@ skillmux project init ~/code/my-project \
   --yes
 ```
 
+To have the group follow the repository rather than one directory, tell this
+machine where it clones projects, then record the repository's remote:
+
+```sh
+skillmux config set project_roots "~/code" --context local
+skillmux project add-remote my-project ~/code/my-project --yes
+```
+
 Continue with [Managing skills](skill-management.md) for pinning, directory
-ownership, overlays, and recovery.
+ownership, overlays, recovery, and using routing data to decide what to pin.
 
 ## Add local MCP retrieval
 
@@ -336,12 +344,17 @@ checkout is its physical copy; on one machine, `~/skills` can be both:
   HTTP;
 - MCP-only clients connect to the shared server and do not need the CLI.
 
-Skillmux does not pull, push, replicate, or determine freshness between
-checkouts. Git and your deployment process own vault replication and freshness.
+Git carries the vault between checkouts. Set `vault_url` on each agent
+machine so `skillmux sync` clones or fast-forwards its checkout, and let the
+server pull its own with `vault_pull_interval`, or push to it with `skillmux
+vault push` when the vault has no git remote. See
+[Deployment](deployment.md#native-pins-with-shared-retrieval).
 
 ## Next steps
 
 - [Concepts](concepts.md) explains delivery, deployment, and inference terms.
+- [Managing skills](skill-management.md#use-routing-data-to-tune-tiers) shows
+  how to read usage reports and decide what to pin.
 - [Configuration](configuration.md) documents local and remote inference.
 - [Troubleshooting](troubleshooting.md) lists common `doctor`, model, and
   transport failures.

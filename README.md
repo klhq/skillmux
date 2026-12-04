@@ -24,10 +24,15 @@ On one machine, `~/skills` can be both the source of truth and its checkout.
 
 For a shared topology, the Git-backed vault source of truth has a checkout on
 each agent machine, where the Skillmux CLI creates native pins, and a checkout
-on the server, where Skillmux server exposes HTTP MCP. Skillmux does not pull,
-push, replicate, or determine freshness between checkouts; Git and the
-deployment process own replication and freshness. See
+on the server, where Skillmux server exposes HTTP MCP. See
 [native pins with shared retrieval](docs/deployment.md#native-pins-with-shared-retrieval).
+
+Git carries the vault between checkouts, and Skillmux can drive it. With
+`vault_url` set, `skillmux sync` clones the agent machine's checkout or
+fast-forwards it. A server can pull its own checkout on an interval, or
+receive `skillmux vault push` when the vault has no git remote. Skillmux never
+merges, rebases, or pushes to the vault's git remote; see
+[vault remote](docs/configuration.md#vault-remote).
 
 The same Skillmux CLI manages native skills and can serve local stdio MCP.
 Most individual users need only the CLI. Add Docker when you need a shared or
@@ -53,9 +58,9 @@ For native pins and shared retrieval, run the Skillmux CLI on the machines that 
    agent directories and one shared server for routed retrieval. MCP-only
 clients connect over HTTP and do not need the Skillmux CLI.
 
-Manage the server's vault checkout outside the container. Use the CLI for
-Skillmux operations and Git or your deployment process for replication and
-freshness; server images do not manage host agent directories.
+Server images serve their vault checkout and never manage host agent
+directories. Keep that checkout current with the server's own pull, with
+`skillmux vault push`, or with your deployment process.
 If a server image rejects a management command, its error names the host CLI
 command to run; see the [container command contract](docs/deployment.md#container-command-contract).
 
@@ -95,16 +100,16 @@ costs and why.
 You can also install a standalone executable and skip package managers
 entirely. Every release attaches one per platform. This path needs no GitHub
 CLI. It selects the right Linux or macOS build for your architecture,
-downloads the pinned `v1.13.2` release, and verifies the SHA-256 digest
+downloads the pinned `v1.20.4` release, and verifies the SHA-256 digest
 published for that release:
 
 ```sh
-version=v1.13.2
+version=v1.20.4
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64|Linux-amd64) asset=skillmux-linux-amd64; sha256=10226fc2515469fdbbaad14a3822257a2b679a4ecc4e03f0d14c550fbf461a15 ;;
-  Linux-aarch64|Linux-arm64) asset=skillmux-linux-arm64; sha256=844b963b79ae444eb45ea1a044dfd3062348cbf3ca045010c2e8d141dfdade9a ;;
-  Darwin-arm64) asset=skillmux-darwin-arm64; sha256=5276efdaf9703dc9607c4034c132f24941d3ea52a891ade9ee3ab3a7b1786b99 ;;
-  Darwin-x86_64) asset=skillmux-darwin-x64; sha256=3ebd34dd9e3056b5a3b99dd12b9003f9369eb6d14ccbd1ba43d778f3179558e9 ;;
+  Linux-x86_64|Linux-amd64) asset=skillmux-linux-amd64; sha256=0d00517f55b3e28fc8eab421c7fb21e750f2a8c04ce33e6718e794a19672715b ;;
+  Linux-aarch64|Linux-arm64) asset=skillmux-linux-arm64; sha256=2fed102f6a9f03f7cd014a6f9c0995ff2e6eaf0a739a9bd46d6ef4c779b8c8a3 ;;
+  Darwin-arm64) asset=skillmux-darwin-arm64; sha256=b7b6385efd50f0cf344e281e08d01111b7127133eab82b992ee227043a496145 ;;
+  Darwin-x86_64) asset=skillmux-darwin-x64; sha256=76141aafd1776b832416c24440200f6ef2aab84c6bc12d6f3e0acb7b8ed1ff16 ;;
   *) echo "Unsupported platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 bin_dir="${SKILLMUX_BIN_DIR:-$HOME/.local/bin}"
@@ -122,7 +127,7 @@ macOS ships `shasum` instead of `sha256sum` and its `install` lacks GNU's `-D`
 flag, so the snippet detects the former and creates the target directory
 itself instead of relying on the latter. On Windows, use one of the
 package-manager installs above, or download `skillmux-win32-x64.exe` directly
-from the [release page](https://github.com/klhq/skillmux/releases/tag/v1.13.2).
+from the [release page](https://github.com/klhq/skillmux/releases/tag/v1.20.4).
 
 Ensure `~/.local/bin` is on `PATH`. To install system-wide, explicitly choose
 the target: `sudo install -m755 "$asset" /usr/local/bin/skillmux`. For GitHub
@@ -250,9 +255,16 @@ skillmux scan ~/skills
 skillmux outdated
 skillmux core pin csv-formatter --yes
 skillmux project pin my-project code-context --yes
+skillmux project add-remote my-project --yes
 skillmux skill which csv-formatter
-skillmux report --since 7d
+skillmux report --since 30d --placement
+skillmux report --since 30d --by-project
 ```
+
+Pins sync themselves. A project group can name its repository by git remote,
+so it follows the checkout through renames and onto other machines. The
+report shows which skills agents actually fetch, per tier and per project, so
+you can decide what to pin.
 
 Read [Managing skills](docs/skill-management.md) for directory ownership, project groups, local overrides, recovery, and reporting.
 
@@ -290,16 +302,18 @@ Read [MCP routing](docs/mcp-routing.md) for transports, client instructions, ret
 
 ## Supported agents
 
-| Agent | Native skill delivery | MCP setup |
+| Agent | Native skill delivery | `init --register-mcp` |
 | --- | --- | --- |
-| Claude Code | `~/.claude/skills` | Configure in the agent |
-| Codex | `$CODEX_HOME/skills` or `~/.codex/skills` | Configure in the agent |
-| OpenCode, GitHub Copilot, Windsurf | Shared `~/.agents/skills` | Configure in the agent |
-| Goose, Hermes | Shared `~/.agents/skills` | Manual registration |
-| Antigravity | `~/.gemini/config/skills` | Configure in the agent |
+| Claude Code (`claude-code`) | `~/.claude/skills` | Yes |
+| Codex (`codex`) | `$CODEX_HOME/skills` or `~/.codex/skills` | Yes |
+| Pi (`pi`), Amp (`amp`) | Shared `~/.agents/skills` | Yes |
+| OpenCode, GitHub Copilot, Windsurf, Goose, Hermes, DeepSeek Harness, OpenClaw, Cursor, Factory Droid, Junie, Roo Code, omp | Shared `~/.agents/skills` | No, register in the agent |
+| Grok Build (`grok-build`) | `~/.grok/skills` | No, register in the agent |
+| Kiro (`kiro`) | `~/.kiro/skills`, IDE only | No, register in the agent |
+| Antigravity (`antigravity`) | `~/.gemini/config/skills` | No, register in the agent |
 
-Other tools are not supported yet; each new one needs an entry in the agent
-registry. Skillmux preserves existing instruction files and unmanaged content
+[Concepts](docs/concepts.md#agents) lists every agent ID. Other tools are not
+supported yet; each new one needs an entry in the agent registry. Skillmux preserves existing instruction files and unmanaged content
 in agent directories. Run `skillmux init --dry-run` to inspect every planned filesystem change.
 
 ## Guarantees
