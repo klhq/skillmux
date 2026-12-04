@@ -266,7 +266,10 @@ There are two client shapes:
 An agent that skillmux cannot register, such as `opencode`, gets the HTTP
 snippet to paste. A skill fetched from the shared server lists its supporting
 files in `files`, and the instruction block tells agents to read one with
-`fetch_skill` and `path` instead of from disk.
+`fetch_skill` and `path` instead of from disk. It also tells them to pass a
+shortlist's `request_id` when they fetch from it, and the main fetch's
+`fetch_id` as `parent_fetch_id` when they read a supporting file, so the audit
+links each fetch to what led to it.
 
 The managed instruction block only teaches an agent to call `resolve_skill`/
 `fetch_skill` (MCP tools), so `init` only writes it for an agent actually

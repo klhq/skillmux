@@ -171,6 +171,14 @@ describe("DISCOVERY_PARAGRAPH", () => {
     expect(DISCOVERY_PARAGRAPH).toContain("`path`");
     expect(DISCOVERY_PARAGRAPH).toMatch(/not .*(local|filesystem|disk)/i);
   });
+
+  test("tells agents to link each fetch to what it came from, so the audit can measure it", async () => {
+    const { DISCOVERY_PARAGRAPH } = await import("../src/discovery");
+    // Without request_id a fetch cannot be tied to its resolve, and acceptance and weak matches go blind.
+    expect(DISCOVERY_PARAGRAPH).toMatch(/`fetch_skill`[^.]*pass[^.]*`request_id`/);
+    // Without parent_fetch_id a supporting-file read is not tied to the main fetch.
+    expect(DISCOVERY_PARAGRAPH).toMatch(/`path`[^.]*`fetch_id` as `parent_fetch_id`/);
+  });
 });
 
 describe("applyInit", () => {
