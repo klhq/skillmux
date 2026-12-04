@@ -197,6 +197,12 @@ skill name that is already taken by an entry it does not manage.
 project_roots = ["~/code", "~/work"]
 ```
 
+`skillmux config set project_roots "~/code,~/work" --context local` writes the
+same list. It takes a comma-separated list or a JSON array, and an empty value
+removes the key. The key belongs to this machine, so `config set` refuses it
+for a remote context, and a running server reloads without a restart when it
+changes.
+
 A project group in the manifest can name a repository by its git remote
 (`remotes = ["github.com/acme/billing"]`) instead of by path. `sync`, `doctor`
 and `agent rehome` then search these roots for checkouts of that remote, so the

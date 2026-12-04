@@ -7,6 +7,9 @@ import {
   getEffectiveConfig,
   getLocalConfigStatus,
   getNestedValue,
+  MACHINE_LOCAL_KEYS,
+  machineLocalKeyError,
+  parseDottedValue,
   RELOADABLE_KEYS,
   RESTART_REQUIRED_KEYS,
   setDottedKey,
@@ -408,6 +411,10 @@ export class RemoteAdapter implements ContextAdapter {
   }
 
   async configSet(key: string, rawValStr: string, opts?: { dryRun?: boolean }): Promise<SetConfigResult> {
+    validateDottedKey(key);
+    if (MACHINE_LOCAL_KEYS.has(key)) throw machineLocalKeyError(key);
+    // Parse here too, so a dry run shows the value the server would store and rejects a bad one.
+    const parsedVal = parseDottedValue(key, rawValStr);
     const caps = await this.getCapabilities();
     if (!caps.config_write || caps.persistence === "externally_managed") {
       throw new CliError("Remote server configuration is externally managed or read-only", 4);
@@ -428,7 +435,7 @@ export class RemoteAdapter implements ContextAdapter {
         ok: true,
         key,
         prior_val: priorVal,
-        resulting_val: rawValStr,
+        resulting_val: parsedVal,
         target: "remote",
         prior_revision: showData.active_revision,
         resulting_revision: showData.active_revision,

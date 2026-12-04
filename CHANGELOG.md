@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+* **config:** `skillmux config set project_roots` writes the list (comma-separated or a JSON array) instead of rejecting the key, and `config show --sources` reports where it came from. The hints for missing project roots now name the command.
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.
 
 ## [1.20.4](https://github.com/klhq/skillmux/compare/v1.20.3...v1.20.4) (2026-12-03)

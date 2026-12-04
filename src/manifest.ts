@@ -471,7 +471,7 @@ export function remotesWithoutRoots(manifest: LoadedManifest, groups?: Iterable<
 
 export const NO_PROJECT_ROOTS_MESSAGE =
   "skillmux.toml lists project remotes, but config.toml sets no project_roots, so no checkout of them is found. " +
-  'Add the directories you clone into, such as project_roots = ["~/code"].';
+  'Add the directories you clone into, for example with skillmux config set project_roots "~/code" --context local.';
 
 /**
  * One missing path or remote is normal, since not every repo is cloned on every machine. When

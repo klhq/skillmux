@@ -157,6 +157,7 @@ skillmux config set recall.k_lexical 30
 
 # Point this machine's vault at a git remote (see configuration.md#vault-remote)
 skillmux config set vault_url git@github.com:you/skills.git
+skillmux config set project_roots "~/code,~/work" --context local
 
 # Perform dry-run validation without writing or activating changes
 skillmux config set recall.k_lexical 30 --dry-run

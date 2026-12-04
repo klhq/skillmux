@@ -315,3 +315,45 @@ describe("config set server.rate_limit.trust_proxy", () => {
     expect(() => parseDottedValue(key, "yes")).toThrow('"yes" is not an IP address or CIDR range');
   });
 });
+
+describe("config set project_roots", () => {
+  test("takes a comma-separated list or a JSON array, and refuses a relative root", async () => {
+    const { parseDottedValue } = await import("../src/config-service");
+    expect(parseDottedValue("project_roots", "~/code, /srv/work")).toEqual(["~/code", "/srv/work"]);
+    expect(parseDottedValue("project_roots", '["~/code"]')).toEqual(["~/code"]);
+    expect(parseDottedValue("project_roots", "")).toEqual([]);
+    expect(() => parseDottedValue("project_roots", "code")).toThrow('must be absolute or start with "~/"');
+    expect(() => parseDottedValue("project_roots", "[1]")).toThrow("expects a JSON array of strings");
+  });
+
+  test("writes the list to config.toml and reports where it came from", async () => {
+    mkdirSync(TEST_DIR, { recursive: true });
+    try {
+      writeFileSync(CONFIG_FILE, "");
+      const result = await setDottedKey("project_roots", "~/code,~/work", { configPath: CONFIG_FILE });
+      expect(result).toMatchObject({ prior_val: [], resulting_val: ["~/code", "~/work"], persistence: "persisted" });
+      const { effective, sources } = await getEffectiveConfig(CONFIG_FILE);
+      expect(effective.project_roots).toEqual(["~/code", "~/work"]);
+      expect(sources.project_roots).toBe("toml");
+      // An empty value removes the key, so the default applies again.
+      await setDottedKey("project_roots", "", { configPath: CONFIG_FILE });
+      expect(readFileSync(CONFIG_FILE, "utf-8")).not.toContain("project_roots");
+      expect((await getEffectiveConfig(CONFIG_FILE)).sources.project_roots).toBe("default");
+    } finally {
+      rmSync(TEST_DIR, { recursive: true, force: true });
+    }
+  });
+
+  test("a server refuses it, since it belongs to the machine that runs sync", async () => {
+    mkdirSync(TEST_DIR, { recursive: true });
+    try {
+      writeFileSync(CONFIG_FILE, "");
+      await expect(setDottedKey("project_roots", "~/code", { configPath: CONFIG_FILE, contextName: "remote" })).rejects.toThrow(
+        "set it with --context local",
+      );
+      expect(readFileSync(CONFIG_FILE, "utf-8")).toBe("");
+    } finally {
+      rmSync(TEST_DIR, { recursive: true, force: true });
+    }
+  });
+});

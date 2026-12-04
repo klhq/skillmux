@@ -8,6 +8,14 @@ import { isGitUrl } from "./git-url";
 import { resolveEmbeddingPooling, resolveEmbeddingPrefixes } from "./embedding-format";
 import type { Config, ONNXDevice, ONNXDtype } from "./types";
 
+/** A project root is absolute or under ~: a relative one would depend on where skillmux runs. */
+export function isProjectRoot(root: string): boolean {
+  return root.startsWith("/") || root === "~" || root.startsWith("~/");
+}
+
+export const PROJECT_ROOT_MESSAGE =
+  'project_roots entries must be absolute or start with "~/"; a relative one would depend on where skillmux runs';
+
 const onnxDeviceSchema = z.enum([
   "cpu", "auto", "gpu", "wasm", "webgpu", "cuda", "dml", "coreml",
   "webnn", "webnn-npu", "webnn-gpu", "webnn-cpu",
@@ -66,11 +74,7 @@ const configSchema = z.object({
     message: 'vault_pull_interval must be a number plus s, m or h ("30s", "10m", "2h") and at least 10s',
   }).optional(),
   local_vault_paths: z.array(z.string()),
-  project_roots: z.array(
-    z.string().min(1).refine((root) => root.startsWith("/") || root === "~" || root.startsWith("~/"), {
-      message: 'project_roots entries must be absolute or start with "~/"; a relative one would depend on where skillmux runs',
-    }),
-  ),
+  project_roots: z.array(z.string().min(1).refine(isProjectRoot, { message: PROJECT_ROOT_MESSAGE })),
   state_dir: z.string().min(1),
   agents: z.array(z.enum(SUPPORTED_AGENT_IDS)).default([]),
   recall: z.object({
