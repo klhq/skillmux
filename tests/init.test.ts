@@ -166,7 +166,7 @@ describe("printLastMile", () => {
 
 describe("DISCOVERY_PARAGRAPH", () => {
   test("tells agents to read supporting files through fetch_skill, not the local disk", async () => {
-    const { DISCOVERY_PARAGRAPH } = await import("../src/init");
+    const { DISCOVERY_PARAGRAPH } = await import("../src/discovery");
     expect(DISCOVERY_PARAGRAPH).toContain("`files`");
     expect(DISCOVERY_PARAGRAPH).toContain("`path`");
     expect(DISCOVERY_PARAGRAPH).toMatch(/not .*(local|filesystem|disk)/i);

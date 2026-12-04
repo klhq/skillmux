@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* **mcp:** the server sends the discovery paragraph that `init` writes into instruction files as its MCP `instructions`, over stdio and HTTP. A client that only connects to a shared server now gets the rules for `resolve_skill`, `fetch_skill`, supporting files and the `project` label without running `init`. A connection that already carries a project label is not asked to pass one. An agent that reads `instructions` and also has the managed block in its instruction file reads the rules twice; `init --no-instructions` skips writing the block, and an existing one can be deleted by hand. The paragraph no longer assumes a pinned core or lists example domains, so it holds for a client with no local skills.
 * **manifest:** a project group can name repositories by git remote, `remotes = ["github.com/acme/billing"]`, as well as by path. Each machine finds their checkouts under the new `project_roots` in `config.toml`, so a group survives a renamed directory and a different layout on another machine. `skillmux project add-remote` and `remove-remote` edit the list, `project init` records a checkout's remote when the project roots reach it, and `doctor` names the paths and remotes that do not resolve and the listed paths a remote could replace.
 
 * **mcp:** `resolve_skill` and `fetch_skill` take an optional `project` argument, recorded in the audit log as a normalized label (last path segment, lowercased). `skillmux report --by-project` shows resolves, fetches and the most fetched skills per project, and `GET /stats` and exports carry it. A fetch without a label takes its resolve's.
@@ -20,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* **init:** the instructions `init` writes into agent instruction files ask agents to pass `project`, the directory name of the repository they work in, to `resolve_skill` and `fetch_skill`, so `report --by-project` has labels to group by. Re-run `skillmux init` to rewrite the managed block; `--manage-skill` alone does not.
+* **docs:** the built-in `skillmux-manage` skill covers deciding placement from `report --placement`, `--by-project` and weak matches, project groups named by git remote with `project_roots`, installing part of a repository with `--only`, and reading a stdio deployment's usage through `audit export`. Refresh it with `skillmux init --manage-skill --yes`. The guides describe the vault pulls and pushes skillmux now runs, project remotes, and the standalone install of v1.20.4.
 * **eval:** the first line of the human output reads `queries:` instead of `holdout queries:`, because it counts every case. A case with an empty `split` is now rejected.
 
 ### Fixed

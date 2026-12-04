@@ -21,8 +21,11 @@ You can combine native management and local MCP retrieval on one machine. For
 native pins plus shared retrieval, run Skillmux CLI on each machine that owns
 agent directories and deploy Skillmux server for HTTP MCP. The CLI installs
 through npm or bun on every supported platform, with a direct executable
-download as the package-manager-free alternative. Git and the deployment process, not Skillmux, replicate
-vault checkouts and determine their freshness; see
+download as the package-manager-free alternative. Git carries the vault
+between checkouts: `skillmux sync` can clone or fast-forward an agent
+machine's checkout from `vault_url`, and a server can pull its own or, once
+it enables `server.admin.vault_push`, receive `skillmux vault push`, which
+replaces its skills with the local vault's; see
 [Deployment](deployment.md#native-pins-with-shared-retrieval).
 
 Both `skillmux serve` (stdio) and `skillmux serve --transport http` start with
@@ -49,7 +52,7 @@ deployed server only, never remote agent skill directories. See
 - [Concepts](concepts.md): separate delivery tiers, deployment topology, and
   retrieval capability.
 - [Managing skills](skill-management.md): install, scan, pin, sync, inspect,
-  and recover skills.
+  and recover skills, and use routing data to decide what to pin.
 - [MCP routing](mcp-routing.md): register stdio or HTTP MCP and route queries
   to ranked candidate shortlists.
 

@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import packageJson from "../package.json" with { type: "json" };
 import { sha256Hex } from "../src/vault";
+import { DISCOVERY_PARAGRAPH } from "../src/discovery";
 import { startServer, type ServerHandle } from "../src/server";
 import { waitFor } from "./test-utils";
 import {
@@ -138,6 +139,7 @@ describe("MCP 2026-07-28 over Streamable HTTP", () => {
     expect(discover.result.capabilities.tools.listChanged).toBeFalsy();
     expect(discover.result._meta[SERVER_INFO].name).toBe("skillmux");
     expect(discover.result._meta[SERVER_INFO].version).toBe(packageJson.version);
+    expect(discover.result.instructions).toBe(DISCOVERY_PARAGRAPH);
 
     expect(list.result.resultType).toBe("complete");
     expect(typeof list.result.ttlMs).toBe("number");

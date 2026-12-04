@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { DISCOVERY_PARAGRAPH } from "./init";
+import { DISCOVERY_PARAGRAPH } from "./discovery";
 import { getAgentDefinition, type AgentId } from "./init-agents";
 
 export const INSTRUCTION_BLOCK_START = "<!-- skillmux:discovery:start -->";

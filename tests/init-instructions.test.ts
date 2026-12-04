@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DISCOVERY_PARAGRAPH } from "../src/init";
+import { DISCOVERY_PARAGRAPH } from "../src/discovery";
 import {
   applyInstructionPlan,
   planInstructionSetup,

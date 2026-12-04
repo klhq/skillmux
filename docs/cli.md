@@ -275,6 +275,18 @@ all when `--show-mcp-setup` is set. A purely native run (neither flag) writes
 no instruction files, by design; `--no-instructions` forces that off even
 when MCP flags are present.
 
+The MCP server sends the same paragraph as its `instructions` on every
+connection, less the sentence about `project` when the connection already
+carries a label. An agent that reads MCP `instructions`, as Claude Code does,
+and also has the block in its instruction file reads the rules twice. That
+costs a little context and nothing else. To avoid it, pass
+`--no-instructions`, which writes no block, and delete an existing one by
+hand: everything from `<!-- skillmux:discovery:start -->` to
+`<!-- skillmux:discovery:end -->`. Keep the block for agents that ignore
+`instructions`. `init` still does the rest of its work either way: it records
+agents, pins and syncs core skills, and registers MCP, so a machine with
+native skills still runs it.
+
 `--dry-run` prints the config, agent, instruction, and core plan without
 prompting or writing. `--json` emits one schema-versioned plan or result
 object. Noninteractive writes require `--yes`. `--interactive` forces the

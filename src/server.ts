@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
+import { serverInstructions } from "./discovery";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { PROJECT_ENV, projectFromRequest } from "./project-label";
+import { normalizeProjectLabel, PROJECT_ENV, projectFromRequest } from "./project-label";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
@@ -168,6 +169,8 @@ export function createMcpServer(
     {
       // McpServer defaults listChanged to true; the tool set never changes.
       capabilities: { tools: { listChanged: false } },
+      // The same rules init writes into instruction files, for clients that never ran init.
+      instructions: serverInstructions(normalizeProjectLabel(options.connectionProject) !== null),
       cacheHints: { "tools/list": { ttlMs: TOOLS_LIST_TTL_MS, cacheScope: "private" } },
     },
   );

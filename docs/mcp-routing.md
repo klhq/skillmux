@@ -215,9 +215,24 @@ Give the calling client these rules:
 2. Review the returned ranked candidates shortlist.
 3. If a relevant candidate exists, call `fetch_skill` with its `skill_id` to retrieve complete instructions, passing back the resolve's `request_id` when the client retains it.
 4. If no candidate is relevant (or `candidates` is empty), continue under your normal workflow.
+5. Read a supporting file by calling `fetch_skill` again with its `path` from `files`, not from the local filesystem, because the vault may be on another machine.
+6. Pass `project`, the name of the directory of the repository being worked in, on both tools, unless the connection already carries a label. `project init --register-mcp` labels connections with the same directory name, so both sources agree.
 
-Passing `request_id` is optional and never required for delivery, but it is
-what lets Skillmux measure whether a returned shortlist was actually used.
+Passing `request_id` and `project` is optional and never required for
+delivery. `request_id` lets Skillmux measure whether a returned shortlist was
+actually used, and `project` lets `skillmux report --by-project` show which
+skills each project uses.
+
+Skillmux delivers these rules two ways. The server sends them as its MCP
+`instructions` when a client connects, over stdio and HTTP alike, so a client
+that only connects to a shared server gets them without any setup. A
+connection that already carries a project label gets them without rule 6. Clients
+that read `instructions` place them in the model's context; not every client
+does. `skillmux init` also writes the same paragraph into the instruction
+files of the agents it registers, which reaches clients that ignore
+`instructions`. An agent that gets both reads the rules twice, which costs a
+little context and nothing else; see [setup planner](cli.md#setup-planner-skillmux-init)
+for skipping the file.
 
 ## Retrieval pipeline
 
