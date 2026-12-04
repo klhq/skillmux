@@ -221,8 +221,18 @@ Give the calling client these rules:
 Passing `request_id` and `project` is optional and never required for
 delivery. `request_id` lets Skillmux measure whether a returned shortlist was
 actually used, and `project` lets `skillmux report --by-project` show which
-skills each project uses. `skillmux init` writes these rules into the
-instruction files of the agents it sets up.
+skills each project uses.
+
+Skillmux delivers these rules two ways. The server sends them as its MCP
+`instructions` when a client connects, over stdio and HTTP alike, so a client
+that only connects to a shared server gets them without any setup. A
+connection that already carries a project label gets them without rule 6. Clients
+that read `instructions` place them in the model's context; not every client
+does. `skillmux init` also writes the same paragraph into the instruction
+files of the agents it registers, which reaches clients that ignore
+`instructions`. An agent that gets both reads the rules twice, which costs a
+little context and nothing else; see [setup planner](cli.md#setup-planner-skillmux-init)
+for skipping the file.
 
 ## Retrieval pipeline
 

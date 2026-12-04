@@ -1,3 +1,4 @@
+import { DISCOVERY_PARAGRAPH } from "./discovery";
 import { remoteAuthorizationHeader, type McpRemote } from "./mcp-remote";
 import {
   existsSync,
@@ -362,18 +363,6 @@ export function applyInit(
   return manifest;
 }
 
-export const DISCOVERY_PARAGRAPH =
-  "Skills: only a curated core is loaded statically. Before improvising a " +
-  "multi-step workflow, or when a task smells like a domain you have no loaded " +
-  "skill for (career/resume, trading, SEO, i18n, design, one-off tooling), " +
-  "call `resolve_skill` with a one-line task description. `resolve_skill` " +
-  "returns a ranked shortlist; inspect candidates, fetch one or more " +
-  "relevant skills with `fetch_skill`, or ignore all and proceed normally " +
-  "when none are useful. A fetched skill lists its supporting files in " +
-  "`files`; read one by calling `fetch_skill` again with that `path`, not " +
-  "from the local filesystem, because the skill may live on a remote server. " +
-  "Pass `project` with the directory name of the repository you are working in, so " +
-  "usage reports can show which skills each project uses.";
 
 export const MCP_REGISTRATION_SNIPPET = JSON.stringify(
   { mcpServers: { "skillmux": { command: "skillmux", args: ["serve"] } } },
@@ -405,7 +394,7 @@ export function printLastMile(remote?: McpRemote): string {
     "Register with your MCP client:",
     mcpRegistrationSnippet(remote),
     "",
-    "Add this paragraph to your shared agent instructions (the entire T3 discovery mechanism):",
+    "The server sends these rules as its MCP instructions. Add them to your agent instructions only if your client ignores MCP instructions:",
     DISCOVERY_PARAGRAPH,
   ].join("\n");
 }

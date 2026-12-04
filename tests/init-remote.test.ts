@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DISCOVERY_PARAGRAPH } from "../src/init";
+import { DISCOVERY_PARAGRAPH } from "../src/discovery";
 
 const CLI = new URL("../src/cli.ts", import.meta.url).pathname;
 const SECRET = "tok-supersecret-value-123";

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { DISCOVERY_PARAGRAPH, DISCOVERY_RULES } from "../src/discovery";
 import { registerMcpServer } from "../src/mcp-registration";
 import { chooseProjectLabel, projectFromRequest } from "../src/project-label";
 import { usageByProject } from "../src/stats";
@@ -145,6 +146,22 @@ describe("connection labels on a running server", () => {
     const requestId = ((await readMcpResponse(res)) as { result: { structuredContent: { request_id: string } } }).result
       .structuredContent.request_id;
     expect(auditRow("audit", requestId)).toEqual({ project: "api", project_source: "connection" });
+  });
+
+  test("the server's instructions ask for project only when the connection carries no label", async () => {
+    const labeled = new Client({ name: "skillmux-project-test", version: "0.0.0" });
+    await labeled.connect(
+      new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { "X-Skillmux-Project": "web-app" } } }),
+    );
+    const plain = new Client({ name: "skillmux-project-test", version: "0.0.0" });
+    await plain.connect(new StreamableHTTPClientTransport(new URL(url)));
+    try {
+      expect(labeled.getInstructions()).toBe(DISCOVERY_RULES);
+      expect(plain.getInstructions()).toBe(DISCOVERY_PARAGRAPH);
+    } finally {
+      await labeled.close();
+      await plain.close();
+    }
   });
 
   test("without a connection label the argument is recorded as such", async () => {

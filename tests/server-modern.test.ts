@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import packageJson from "../package.json" with { type: "json" };
+import { DISCOVERY_PARAGRAPH } from "../src/discovery";
 import {
   LEGACY_VERSION,
   MODERN_VERSION,
@@ -49,6 +50,7 @@ describe("MCP 2026-07-28 over stdio", () => {
     expect(res.result.resultType).toBe("complete");
     expect(res.result._meta[SERVER_INFO].name).toBe("skillmux");
     expect(res.result._meta[SERVER_INFO].version).toBe(packageJson.version);
+    expect(res.result.instructions).toBe(DISCOVERY_PARAGRAPH);
   });
 
   test("tools/list without initialize carries resultType and cache hints", async () => {
@@ -140,6 +142,8 @@ describe("protocol era pinning over stdio", () => {
     expect(init.result.protocolVersion).toBe(LEGACY_VERSION);
     expect(init.result.serverInfo.name).toBe("skillmux");
     expect(init.result.serverInfo.version).toBe(packageJson.version);
+    // A client that never ran init still gets the rules init writes into instruction files.
+    expect(init.result.instructions).toBe(DISCOVERY_PARAGRAPH);
     wire.send({ jsonrpc: "2.0", method: "notifications/initialized" });
 
     const before = await wire.request({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
