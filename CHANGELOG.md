@@ -33,6 +33,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.
 
+## [1.21.0](https://github.com/klhq/skillmux/compare/v1.20.4...v1.21.0) (2026-12-04)
+
+
+### Added
+
+* **doctor:** check each route tier, and grade settings drift by local use ([#294](https://github.com/klhq/skillmux/issues/294)) ([5d61b39](https://github.com/klhq/skillmux/commit/5d61b391d9fc97dd139a696c2697f1b9e540f635))
+* **doctor:** compare client and server version and retrieval settings ([#283](https://github.com/klhq/skillmux/issues/283)) ([2a1c365](https://github.com/klhq/skillmux/commit/2a1c365dda44ee668ce9cbfc94c3d21f03241b7c))
+* **eval:** report metrics per split, run any case file, and compare with a baseline ([#296](https://github.com/klhq/skillmux/issues/296)) ([bd27b0c](https://github.com/klhq/skillmux/commit/bd27b0c53149365497d7bf8f0af201ec7973eff2))
+* **manifest:** fail loudly on wrong paths and versions, and close the test gaps ([#286](https://github.com/klhq/skillmux/issues/286)) ([5619fe0](https://github.com/klhq/skillmux/commit/5619fe0f9ebb9ed194d050a09a5fbef03999b46c))
+* **manifest:** name project groups by git remote, found under each machine's project roots ([#302](https://github.com/klhq/skillmux/issues/302)) ([5ea1485](https://github.com/klhq/skillmux/commit/5ea1485e1b91b18589dfda52303aadd5de3add91))
+* **mcp:** let a direct connection carry its project label ([#301](https://github.com/klhq/skillmux/issues/301)) ([2412573](https://github.com/klhq/skillmux/commit/24125734f4eb20c2117f53d642c46be24f5bb3fb))
+* **report:** add a placement view that sets each skill's usage beside its tier ([#298](https://github.com/klhq/skillmux/issues/298)) ([a327b54](https://github.com/klhq/skillmux/commit/a327b544611c74b9b2b27c3a9599e5d21275a59b))
+* **report:** attribute resolves and fetches to the caller's project ([#300](https://github.com/klhq/skillmux/issues/300)) ([4bc442c](https://github.com/klhq/skillmux/commit/4bc442c8cdb5a0252048ff42d66e72c9ec4dea9a))
+* **report:** explain an empty report instead of printing zeros alone ([#297](https://github.com/klhq/skillmux/issues/297)) ([a42073b](https://github.com/klhq/skillmux/commit/a42073b527c734ddae3897bdd5469a1345c79fa5))
+* **report:** split weak matches into missing skills and weak descriptions ([#299](https://github.com/klhq/skillmux/issues/299)) ([8b8176c](https://github.com/klhq/skillmux/commit/8b8176c81d8d03b5fa13429a14e2783b4cd89c9a))
+* send the discovery rules as MCP instructions, and bring the manage skill and guides up to date ([#305](https://github.com/klhq/skillmux/issues/305)) ([b1adf94](https://github.com/klhq/skillmux/commit/b1adf94f71099a61d10830f8d7c300fc6d593307))
+* **serve:** give a stdio server the full management surface ([#290](https://github.com/klhq/skillmux/issues/290)) ([6b2fd74](https://github.com/klhq/skillmux/commit/6b2fd743f13d3a94ce1fe79cdc3fd2e432184e1b))
+* **server:** let the admin token pass every tier, and enable admin from the environment ([#293](https://github.com/klhq/skillmux/issues/293)) ([1618775](https://github.com/klhq/skillmux/commit/1618775cd487230b1830a72f70e84e1025913545))
+* **server:** serve GET /status from the running config ([#292](https://github.com/klhq/skillmux/issues/292)) ([7b9c62f](https://github.com/klhq/skillmux/commit/7b9c62f716516245a0aa527822c907caaf54a6e7))
+* **sync:** keep project pin directories out of git status ([#280](https://github.com/klhq/skillmux/issues/280)) ([7bb1f68](https://github.com/klhq/skillmux/commit/7bb1f68e3f1eb1972b31a0202aeeac7195f2f7d0)), closes [#278](https://github.com/klhq/skillmux/issues/278)
+* **sync:** let a project path belong to several groups ([#287](https://github.com/klhq/skillmux/issues/287)) ([7136a31](https://github.com/klhq/skillmux/commit/7136a314d06dd8f07f8b853cb74586465777aeca))
+
+
+### Fixed
+
+* **config:** let config set write project_roots ([#303](https://github.com/klhq/skillmux/issues/303)) ([79ea42d](https://github.com/klhq/skillmux/commit/79ea42db069401d5bda01197c8871ecb654cb054))
+* **doctor:** read the server config once ([#284](https://github.com/klhq/skillmux/issues/284)) ([5316874](https://github.com/klhq/skillmux/commit/53168744521e151fe8362512f0858177f833c0d7)), closes [#277](https://github.com/klhq/skillmux/issues/277)
+* **eval:** report degraded retrieval and exit non-zero ([#282](https://github.com/klhq/skillmux/issues/282)) ([0f4f19e](https://github.com/klhq/skillmux/commit/0f4f19e26c1802e9fecba1e1c6d25bbcd0aee5c7))
+* **index:** say why embeddings were skipped ([#289](https://github.com/klhq/skillmux/issues/289)) ([6b6aeb4](https://github.com/klhq/skillmux/commit/6b6aeb430b39c345dd694ec65d597066f62a03e8))
+* **mcp:** ask agents to pass request_id and parent_fetch_id ([#307](https://github.com/klhq/skillmux/issues/307)) ([b4ac1b4](https://github.com/klhq/skillmux/commit/b4ac1b474e91ae5dc36475ef0bb5ded80bd00ee0))
+* **project:** sync after project pin, and name project init for a missing group ([#304](https://github.com/klhq/skillmux/issues/304)) ([8a0efd8](https://github.com/klhq/skillmux/commit/8a0efd8d506ca332b92a3e1d0308bd86c1dec548))
+* **server:** key rate limits on verified tokens and forwarded clients, and make trust_proxy work ([#295](https://github.com/klhq/skillmux/issues/295)) ([2b30ffb](https://github.com/klhq/skillmux/commit/2b30ffb84f1034a6e21db7ac23a5fbd8d4b33b65))
+* **sync:** make the pin directory ignore rule best effort ([#285](https://github.com/klhq/skillmux/issues/285)) ([31f936a](https://github.com/klhq/skillmux/commit/31f936ad4123d43b618dad3387b30d170a76cbde))
+* **sync:** plan a shared pin directory once in agent rehome, and key sources without a prototype ([#288](https://github.com/klhq/skillmux/issues/288)) ([e2929d2](https://github.com/klhq/skillmux/commit/e2929d26fb7c64c67962ac1f2774f166b8994055))
+
 ## [1.20.4](https://github.com/klhq/skillmux/compare/v1.20.3...v1.20.4) (2026-12-03)
 
 
