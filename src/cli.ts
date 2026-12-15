@@ -256,6 +256,10 @@ async function main() {
     return;
   }
 
+  // A context can opt in to plaintext HTTP in contexts.toml (allow_insecure = true),
+  // so a trusted private network does not need the flag on every command.
+  if (resolvedContext.type === "remote" && resolvedContext.allow_insecure) allowInsecure = true;
+
   const adapter = createContextAdapter(resolvedContext, { allowInsecure });
 
   try {

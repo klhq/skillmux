@@ -5,6 +5,8 @@ import { expandHome } from "./config";
 export interface ContextRecord {
   server: string;
   token_env?: string;
+  /** Allow plaintext HTTP to this context's non-loopback server, like --allow-insecure. */
+  allow_insecure?: boolean;
 }
 
 export interface ContextConfig {
@@ -19,7 +21,7 @@ export interface ContextConfig {
  */
 export type ResolvedContext =
   | { type: "local"; name: "local" }
-  | { type: "remote"; name: string; server: string; token_env?: string };
+  | { type: "remote"; name: string; server: string; token_env?: string; allow_insecure?: boolean };
 
 export const DEFAULT_CONTEXTS_PATH = "~/.config/skillmux/contexts.toml";
 
@@ -47,6 +49,7 @@ export async function loadContextConfig(filePath?: string): Promise<ContextConfi
           contexts[name] = {
             server: (rec as ContextRecord).server,
             ...(typeof (rec as ContextRecord).token_env === "string" ? { token_env: (rec as ContextRecord).token_env } : {}),
+            ...((rec as ContextRecord).allow_insecure === true ? { allow_insecure: true } : {}),
           };
         }
       }
@@ -74,6 +77,9 @@ export async function saveContextConfig(config: ContextConfig, filePath?: string
     if (rec.token_env) {
       tomlStr += `token_env = "${rec.token_env}"\n`;
     }
+    if (rec.allow_insecure) {
+      tomlStr += `allow_insecure = true\n`;
+    }
     tomlStr += `\n`;
   }
 
@@ -82,12 +88,15 @@ export async function saveContextConfig(config: ContextConfig, filePath?: string
   renameSync(tmpPath, targetPath);
 }
 
-export async function listContexts(filePath?: string): Promise<Array<{ name: string; server: string; token_env?: string; isDefault: boolean }>> {
+export async function listContexts(
+  filePath?: string,
+): Promise<Array<{ name: string; server: string; token_env?: string; allow_insecure?: boolean; isDefault: boolean }>> {
   const config = await loadContextConfig(filePath);
   return Object.entries(config.contexts).map(([name, rec]) => ({
     name,
     server: rec.server,
     token_env: rec.token_env,
+    ...(rec.allow_insecure ? { allow_insecure: true } : {}),
     isDefault: name === config.default_context,
   }));
 }
@@ -132,6 +141,16 @@ export async function useContext(name: string, filePath?: string): Promise<void>
   await saveContextConfig(config, filePath);
 }
 
+function remoteFromRecord(name: string, rec: ContextRecord): ResolvedContext {
+  return {
+    type: "remote",
+    name,
+    server: rec.server,
+    token_env: rec.token_env,
+    ...(rec.allow_insecure ? { allow_insecure: true } : {}),
+  };
+}
+
 /** Where resolveContext() got the target from, in its precedence order. */
 export type ContextSource =
   | { kind: "flag"; flag: "--context" | "--server" }
@@ -169,7 +188,7 @@ export async function resolveContext(
       throw new Error(`Specified context "${flags.context}" does not exist`);
     }
     if (rec.server === "local") return { type: "local", name: "local" };
-    return { type: "remote", name: flags.context, server: rec.server, token_env: rec.token_env };
+    return remoteFromRecord(flags.context, rec);
   }
   if (flags.server) {
     if (flags.server === "local") return { type: "local", name: "local" };
@@ -190,7 +209,7 @@ export async function resolveContext(
       throw new Error(`Configured SKILLMUX_CONTEXT "${envContext}" does not exist`);
     }
     if (rec.server === "local") return { type: "local", name: "local" };
-    return { type: "remote", name: envContext, server: rec.server, token_env: rec.token_env };
+    return remoteFromRecord(envContext, rec);
   }
   if (envServer) {
     if (envServer === "local") return { type: "local", name: "local" };
@@ -205,5 +224,5 @@ export async function resolveContext(
   if (defName === "local" || defRec.server === "local") {
     return { type: "local", name: "local" };
   }
-  return { type: "remote", name: defName, server: defRec.server, token_env: defRec.token_env };
+  return remoteFromRecord(defName, defRec);
 }

@@ -285,7 +285,7 @@ export class RemoteAdapter implements ContextAdapter {
       const url = new URL(this.serverUrl);
       if (url.protocol === "http:" && !isLoopbackHost(url.hostname) && !this.allowInsecure) {
         throw new Error(
-          `Plaintext HTTP admin targets are not allowed for non-loopback server "${this.serverUrl}". Pass --allow-insecure to bypass.`
+          `Plaintext HTTP admin targets are not allowed for non-loopback server "${this.serverUrl}". Pass --allow-insecure, or set allow_insecure = true on the context in contexts.toml, to bypass.`
         );
       }
     } catch (err: any) {

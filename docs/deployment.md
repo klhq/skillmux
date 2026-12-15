@@ -294,8 +294,8 @@ version: 1.21.0 (this client: 1.21.0)
 ```
 
 Use `http://` only on a private network. A non-loopback `http://` target also
-needs `--allow-insecure`; prefer TLS in front of the port when it crosses
-machines. The port lives as long as the container, so it disappears whenever
+needs `--allow-insecure`, or `allow_insecure = true` on its context in
+`contexts.toml`; prefer TLS in front of the port when it crosses machines. The port lives as long as the container, so it disappears whenever
 the gateway stops skillmux.
 
 ### Reading audit data from a stdio deployment

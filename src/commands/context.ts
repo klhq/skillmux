@@ -28,11 +28,13 @@ export async function handleContextCommand(
           { key: "name", header: "NAME" },
           { key: "server", header: "SERVER" },
           { key: "token_env", header: "TOKEN_ENV" },
+          { key: "allow_insecure", header: "INSECURE" },
           { key: "isDefault", header: "DEFAULT" },
         ],
         contexts.map((c) => ({
           ...c,
           token_env: c.token_env ?? "-",
+          allow_insecure: c.allow_insecure ? "yes" : "",
           isDefault: c.isDefault ? "*" : "",
         })),
       );
@@ -53,20 +55,22 @@ export async function handleContextCommand(
     const name = args[0];
     let server: string | undefined;
     let tokenEnv: string | undefined;
+    let allowInsecure = false;
     for (let i = 1; i < args.length; i++) {
       if (args[i] === "--server") server = args[++i];
       else if (args[i] === "--token-env") tokenEnv = args[++i];
+      else if (args[i] === "--allow-insecure") allowInsecure = true;
     }
     if (!name || !server) {
       throw usageError(
         !name ? "missing <name> argument" : "missing required option --server <url>",
-        "usage: skillmux context add <name> --server <url> [--token-env <env_name>]",
+        "usage: skillmux context add <name> --server <url> [--token-env <env_name>] [--allow-insecure]",
       );
     }
-    await addContext(name, { server, token_env: tokenEnv });
+    await addContext(name, { server, token_env: tokenEnv, ...(allowInsecure ? { allow_insecure: true } : {}) });
     emitSuccess(
       { isJson: ctx.isJson, context: ctx.context },
-      { name, server, token_env: tokenEnv },
+      { name, server, token_env: tokenEnv, ...(allowInsecure ? { allow_insecure: true } : {}) },
       () => {
         console.log(`Added context "${name}" -> ${server}`);
       },
