@@ -594,6 +594,29 @@ describe("Remote context rejection (Bucket A)", () => {
     expect(localOverride.stderr).not.toContain("operates on the local vault only; --context/--server isn't supported here");
   });
 
+  test("a context with allow_insecure = true reaches a plaintext non-loopback server without --allow-insecure", async () => {
+    const fakeHome = join(tmp, "fake-home-insecure-" + Math.random().toString(36).slice(2));
+    const configDir = join(fakeHome, ".config", "skillmux");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(
+      join(configDir, "contexts.toml"),
+      'default_context = "local"\n\n[contexts.lan]\nserver = "http://10.0.0.5:4317"\nallow_insecure = true\n\n[contexts.strict]\nserver = "http://10.0.0.6:4317"\n',
+    );
+
+    const allowed = await runCliEnv(["context", "current", "--context", "lan", "--json"], { HOME: fakeHome });
+    expect(allowed.stdout + allowed.stderr).not.toContain("Plaintext HTTP");
+    expect(allowed.exitCode).toBe(0);
+
+    const refused = await runCliEnv(["context", "current", "--context", "strict", "--json"], { HOME: fakeHome });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain("Plaintext HTTP");
+    expect(refused.stdout + refused.stderr).toContain("allow_insecure = true");
+
+    // The flag still works for a context that has not opted in.
+    const flagged = await runCliEnv(["context", "current", "--context", "strict", "--allow-insecure", "--json"], { HOME: fakeHome });
+    expect(flagged.exitCode).toBe(0);
+  });
+
   test("allows all 14 Bucket A commands under explicit local context (--context local)", async () => {
     for (const { args } of bucketACommands) {
       const result = await runCli(...args, "--context", "local", "--dry-run");

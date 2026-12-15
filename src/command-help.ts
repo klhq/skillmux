@@ -7,7 +7,7 @@ export const COMMAND_HELP: Record<string, string> = {
 usage:
   skillmux context list
   skillmux context current
-  skillmux context add <name> --server <url> [--token-env <env_name>]
+  skillmux context add <name> --server <url> [--token-env <env_name>] [--allow-insecure]
   skillmux context use <name>
   skillmux context remove <name>`,
 

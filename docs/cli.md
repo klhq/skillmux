@@ -70,7 +70,7 @@ Every target-aware command resolves its execution target deterministically in th
 4. Built-in `local` context
 
 > [!IMPORTANT]
-> Supplying both `--context` and `--server` (or both `SKILLMUX_CONTEXT` and `SKILLMUX_SERVER`) is rejected as ambiguous. Plaintext HTTP admin targets on non-loopback addresses are rejected unless `--allow-insecure` is supplied.
+> Supplying both `--context` and `--server` (or both `SKILLMUX_CONTEXT` and `SKILLMUX_SERVER`) is rejected as ambiguous. Plaintext HTTP admin targets on non-loopback addresses are rejected unless `--allow-insecure` is supplied or the selected context sets `allow_insecure = true`.
 
 | Flag | Description |
 |------|-------------|
@@ -121,12 +121,30 @@ skillmux context current
 # Add a remote context
 skillmux context add prod --server https://skillmux.internal:3000 --token-env PROD_ADMIN_TOKEN
 
+# Add a plaintext context on a private network, such as a tailnet, so its
+# commands no longer need --allow-insecure
+skillmux context add lan --server http://100.64.0.10:4317 --token-env LAN_TOKEN --allow-insecure
+
 # Switch default context
 skillmux context use prod
 
 # Remove a context (reserved 'local' context cannot be removed)
 skillmux context remove prod
 ```
+
+In `contexts.toml` the same setting is one key on the context:
+
+```toml
+[contexts.lan]
+server = "http://100.64.0.10:4317"
+token_env = "LAN_TOKEN"
+allow_insecure = true
+```
+
+`allow_insecure = true` applies only when that context is selected, through
+`--context`, `SKILLMUX_CONTEXT` or the default context. An ad hoc `--server`
+target never inherits it. Set it only for a network that already protects the
+traffic, because the bearer token travels in plaintext over HTTP.
 
 ---
 
