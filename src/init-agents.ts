@@ -52,11 +52,19 @@ interface AgentInstructionOptions extends AgentPathOptions {
 interface AgentDefinition {
   id: AgentId;
   /**
-   * Every directory the agent reads skills from, in the agent's own
-   * precedence order. Planning writes to one of them (see chooseSurface), so
-   * an agent that reads several never shows the same pin twice.
+   * Every directory the agent reads skills from, in the agent's own precedence order:
+   * `global` under the home directory, `workspace` under a checkout (the same relative
+   * path, such as .agents/skills). `workspace` defaults to `global`. Record what the agent
+   * was seen to read, not what its docs promise: planning relies on these lists to give
+   * every agent each skill exactly once.
    */
-  skillDirs: readonly SurfaceId[];
+  reads: { global: readonly SurfaceId[]; workspace?: readonly SurfaceId[] };
+  /**
+   * The agent was seen to load one copy when the same skill name sits in two directories it
+   * reads, so writing both is harmless. Without it, an agent that reads two written
+   * directories shows every skill twice.
+   */
+  dedupes?: true;
   /** Filesystem evidence used by guided-mode agent detection. */
   detectionPath?: (options: AgentPathOptions) => string;
   instructions?: {
@@ -100,7 +108,7 @@ export interface AgentReadiness {
 const AGENTS: Record<AgentId, AgentDefinition> = {
   "claude-code": {
     id: "claude-code",
-    skillDirs: ["claude-code"],
+    reads: { global: ["claude-code"] },
     detectionPath: ({ home }) => join(home, ".claude"),
     instructions: {
       global: ({ claudeConfigDir }) => join(claudeConfigDir, "CLAUDE.md"),
@@ -130,7 +138,9 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
   },
   codex: {
     id: "codex",
-    skillDirs: ["codex"],
+    // Codex 0.177 loads skills from $CODEX_HOME/skills and ~/.agents/skills, and in a checkout
+    // from .codex/skills and .agents/skills. It shows a skill found in two of them twice.
+    reads: { global: ["agent-skills", "codex"] },
     detectionPath: ({ codexHome }) => codexHome,
     instructions: {
       global: ({ codexHome }) => join(codexHome, "AGENTS.md"),
@@ -153,7 +163,7 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
   },
   opencode: {
     id: "opencode",
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".config", "opencode"),
     instructions: {
       global: ({ home }) => join(home, ".config", "opencode", "AGENTS.md"),
@@ -161,24 +171,29 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
   },
   "github-copilot": {
     id: "github-copilot",
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".config", "github-copilot"),
   },
   windsurf: {
     id: "windsurf",
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".codeium", "windsurf"),
   },
   antigravity: {
     id: "antigravity",
-    skillDirs: ["antigravity"],
+    // Agy 1.5 reads ~/.gemini/config/skills and ~/.agents/skills (the first wins a name
+    // collision). In a workspace it reads only .agents/skills, not .gemini or .claude.
+    reads: { global: ["antigravity", "agent-skills"], workspace: ["agent-skills"] },
     instructions: {
       global: ({ home }) => join(home, ".gemini", "GEMINI.md"),
     },
   },
   goose: {
     id: "goose",
-    skillDirs: ["agent-skills"],
+    // goose 1.63 reads ~/.claude/skills and ~/.agents/skills, and keeps one copy of a name
+    // found in both, so a machine that also runs Claude Code is fine.
+    reads: { global: ["agent-skills", "claude-code"] },
+    dedupes: true,
     detectionPath: ({ home }) => join(home, ".config", "goose"),
     instructions: {
       global: ({ home }) => join(home, ".config", "goose", ".goosehints"),
@@ -186,7 +201,7 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
   },
   hermes: {
     id: "hermes",
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".hermes"),
     instructions: {
       global: ({ home }) => join(home, ".hermes.md"),
@@ -194,7 +209,7 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
   },
   pi: {
     id: "pi",
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".pi", "agent"),
     instructions: {
       global: ({ home }) => join(home, ".pi", "agent", "AGENTS.md"),
@@ -221,29 +236,29 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
     // Its own directory first, then the shared one. Both hold the same skill
     // names, so a pin in each would trigger OpenClaw's precedence rules; the
     // planner writes only the shared directory.
-    skillDirs: ["openclaw", "agent-skills"],
+    reads: { global: ["openclaw", "agent-skills"] },
     detectionPath: ({ home }) => join(home, ".openclaw"),
   },
   "grok-build": {
     id: "grok-build",
-    skillDirs: ["grok"],
+    reads: { global: ["grok"] },
     detectionPath: ({ home }) => join(home, ".grok"),
   },
   "deepseek-harness": {
     id: "deepseek-harness",
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".dsh"),
   },
   cursor: {
     id: "cursor",
     // Also reads ~/.cursor/skills; the shared directory is documented as read.
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".cursor"),
   },
   amp: {
     id: "amp",
     // Reads ~/.config/agents/skills, ~/.agents/skills and ~/.config/amp/skills.
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".config", "amp"),
     mcpRegistration: {
       command: "amp",
@@ -259,25 +274,25 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
   kiro: {
     id: "kiro",
     // The docs list ~/.kiro/skills only, and say the CLI and Web do not read it.
-    skillDirs: ["kiro"],
+    reads: { global: ["kiro"] },
     detectionPath: ({ home }) => join(home, ".kiro"),
   },
   "factory-droid": {
     id: "factory-droid",
     // Also reads ~/.factory/skills.
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".factory"),
   },
   junie: {
     id: "junie",
     // Also reads ~/.junie/skills.
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".junie"),
   },
   "roo-code": {
     id: "roo-code",
     // Also reads ~/.roo/skills, which outranks the shared directory.
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".roo"),
   },
   omp: {
@@ -285,7 +300,7 @@ const AGENTS: Record<AgentId, AgentDefinition> = {
     // oh-my-pi, a Pi fork. Its agents provider reads .agent[s]/skills at user
     // level and has its own toggle, separate from the Claude, Codex and Pi ones.
     // Its MCP servers are added inside a session (/mcp add), so there is no CLI to run.
-    skillDirs: ["agent-skills"],
+    reads: { global: ["agent-skills"] },
     detectionPath: ({ home }) => join(home, ".omp"),
   },
 };
@@ -320,7 +335,8 @@ function surfacePath(
   if (surfaceId === "openclaw") return join(options.home, ".openclaw", "skills");
   if (surfaceId === "grok") return join(options.home, ".grok", "skills");
   if (surfaceId === "kiro") return join(options.home, ".kiro", "skills");
-  return join(options.home, ".gemini", "config", "skills");
+  if (surfaceId === "antigravity") return join(options.home, ".gemini", "config", "skills");
+  throw new Error(`unknown surface "${surfaceId satisfies never}"`);
 }
 
 function defaultCodexHome(): string | undefined {
@@ -329,13 +345,83 @@ function defaultCodexHome(): string | undefined {
   return value.startsWith("~") ? join(homeDirectory(), value.slice(1)) : value;
 }
 
+function agentReads(agent: AgentDefinition, scope: "global" | "workspace"): readonly SurfaceId[] {
+  return scope === "workspace" ? (agent.reads.workspace ?? agent.reads.global) : agent.reads.global;
+}
+
 /**
- * The one directory a pin goes to for this agent. The shared ~/.agents/skills
- * wins whenever the agent reads it, because that covers every other reader of
- * it at once; otherwise the agent's own first directory is used.
+ * The one directory sync writes for this agent. It must be read both under home and in a
+ * checkout, because a project pin goes to the same relative path inside the checkout. The
+ * shared ~/.agents/skills wins whenever the agent reads it, because that covers every other
+ * reader of it at once; otherwise the agent's own first directory is used.
  */
 function chooseSurface(agent: AgentDefinition): SurfaceId {
-  return agent.skillDirs.includes("agent-skills") ? "agent-skills" : agent.skillDirs[0]!;
+  const workspace = agentReads(agent, "workspace");
+  const candidates = agent.reads.global.filter((id) => workspace.includes(id));
+  if (candidates.length === 0) throw new Error(`agent "${agent.id}" reads no directory both under home and in a checkout`);
+  return candidates.includes("agent-skills") ? "agent-skills" : candidates[0]!;
+}
+
+const ALL_SURFACES: readonly SurfaceId[] = ["agent-skills", "claude-code", "codex", "antigravity", "openclaw", "grok", "kiro"];
+
+/** Every surface sync writes for some agent. The rest are retired: sync only ever empties them. */
+const WRITTEN_SURFACES: ReadonlySet<SurfaceId> = new Set(Object.values(AGENTS).map(chooseSurface));
+
+/**
+ * Agents that would see a skill twice: they read two directories that sync writes, and are
+ * not known to keep one copy. Planning is correct only while this is empty; a test holds it
+ * there, so a registry change that breaks it fails before it ships.
+ */
+export function surfaceOverlaps(): { agent: AgentId; scope: "global" | "workspace"; surfaces: SurfaceId[] }[] {
+  return Object.values(AGENTS).flatMap((agent) =>
+    agent.dedupes
+      ? []
+      : (["global", "workspace"] as const).flatMap((scope) => {
+          const surfaces = agentReads(agent, scope).filter((id) => WRITTEN_SURFACES.has(id));
+          return surfaces.length > 1 ? [{ agent: agent.id, scope, surfaces }] : [];
+        }),
+  );
+}
+
+/**
+ * Directories an older skillmux wrote and this one never does, such as ~/.codex/skills
+ * before Codex moved to the shared directory. Sync empties what it left in them, or the
+ * agents that read both would see every skill twice.
+ */
+export function retiredSurfaces(options: { home?: string; codexHome?: string } = {}): { id: SurfaceId; path: string }[] {
+  const home = options.home ?? homeDirectory();
+  const codexHome = options.codexHome ?? defaultCodexHome();
+  return ALL_SURFACES.filter((id) => !WRITTEN_SURFACES.has(id)).map((id) => ({
+    id,
+    path: surfacePath(id, { home, codexHome }),
+  }));
+}
+
+/** Every directory sync writes for some agent, configured on this machine or not. */
+export function writtenSurfaces(options: { home?: string; codexHome?: string } = {}): { id: SurfaceId; path: string }[] {
+  const home = options.home ?? homeDirectory();
+  const codexHome = options.codexHome ?? defaultCodexHome();
+  return ALL_SURFACES.filter((id) => WRITTEN_SURFACES.has(id)).map((id) => ({
+    id,
+    path: surfacePath(id, { home, codexHome }),
+  }));
+}
+
+/**
+ * The directories under home an agent reads skills from, whether or not sync writes them.
+ * Doctor uses this to find a skill the agent would load twice.
+ */
+export function agentReadDirs(
+  agent: AgentId,
+  options: { home?: string; codexHome?: string } = {},
+): { dirs: string[]; dedupes: boolean } {
+  const home = options.home ?? homeDirectory();
+  const codexHome = options.codexHome ?? defaultCodexHome();
+  const definition = AGENTS[agent];
+  return {
+    dirs: definition.reads.global.map((id) => surfacePath(id, { home, codexHome })),
+    dedupes: definition.dedupes === true,
+  };
 }
 
 /**

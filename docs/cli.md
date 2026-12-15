@@ -226,11 +226,9 @@ Skillmux supports these agent IDs:
 | Agent | Skill delivery |
 |--------|----------------|
 | `claude-code` | `~/.claude/skills` |
-| `codex` | `$CODEX_HOME/skills`, falling back to `~/.codex/skills` |
-| `opencode`, `github-copilot`, `windsurf`, `goose`, `hermes`, `pi`, `deepseek-harness`, `openclaw`, `cursor`, `amp`, `factory-droid`, `junie`, `roo-code`, `omp` | Shared `~/.agents/skills` |
+| `codex`, `opencode`, `github-copilot`, `windsurf`, `goose`, `hermes`, `pi`, `deepseek-harness`, `openclaw`, `cursor`, `amp`, `factory-droid`, `junie`, `roo-code`, `omp`, `antigravity` | Shared `~/.agents/skills` |
 | `grok-build` | `~/.grok/skills` |
 | `kiro` | `~/.kiro/skills` (IDE only) |
-| `antigravity` | `~/.gemini/config/skills` |
 
 `init` records the selected agents in `agents` in `config.toml`, merged with
 any already listed there, and adopts their directories. There's no agent ID

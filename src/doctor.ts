@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { agentReadDirs, planAgentSurfaces, retiredSurfaces, writtenSurfaces } from "./init-agents";
 import { preferredRemote, reachableFromRoots } from "./project-remotes";
 import { join, relative } from "node:path";
 import { createClients, RemoteInferenceError } from "./clients";
@@ -192,6 +193,7 @@ export async function diagnose(
       // would report drift nobody in that deployment can or should act on.
       if (deployment.runtime === "host") {
         checks.push(...syncDriftChecks(vaultPath, manifest, config.agents, localVaultPaths, environment));
+        checks.push(...surfaceHygieneChecks(vaultPath, config.agents, environment));
         // Only groups that reach this machine's agent directories count toward its warnings.
         const syncedGroups = resolveSyncSurfaces(manifest, config.agents, {
           home: environment.HOME,
@@ -288,6 +290,72 @@ export async function diagnose(
  * the two out of step, and nothing else reports that (`outdated` covers a different axis:
  * skills whose upstream moved on).
  */
+/**
+ * What the per-directory drift check cannot see: a directory skillmux once wrote that no
+ * configured agent is synced to any more, and a skill an agent would load twice. The first
+ * goes stale without a word (an unsynced ~/.agents/skills keeps serving last season's skills
+ * to every agent that reads it); the second costs context and lets the agent pick either copy.
+ */
+function surfaceHygieneChecks(
+  vaultPath: string,
+  agents: Config["agents"],
+  environment: Record<string, string | undefined>,
+): DoctorCheck[] {
+  const options = { home: environment.HOME, codexHome: environment.CODEX_HOME };
+  const planned = new Set(planAgentSurfaces(agents, options).surfaces.map((surface) => surface.path));
+  const ours = (dir: string): boolean => {
+    try {
+      if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return false;
+      const marker = readSkillmuxMarker(dir);
+      return marker?.role === "target" && marker.vault_path === vaultPath;
+    } catch {
+      return false;
+    }
+  };
+  const checks: DoctorCheck[] = [];
+  for (const { path } of retiredSurfaces(options)) {
+    if (planned.has(path) || !ours(path)) continue;
+    checks.push({
+      name: `retired_dir:${path}`,
+      ok: false,
+      detail: `${path} holds skills an older skillmux synced, and no agent is synced there any more; run "skillmux sync" to empty it, or an agent that also reads the shared directory loads every skill twice`,
+      failure_kind: "configuration",
+    });
+  }
+  for (const { path } of writtenSurfaces(options)) {
+    if (planned.has(path) || !ours(path)) continue;
+    checks.push({
+      name: `unsynced_dir:${path}`,
+      ok: false,
+      detail: `${path} is managed by skillmux, but no agent in config.toml is synced to it, so it no longer gets updates; add the agent that reads it ("skillmux agent add <agent> --yes") or delete the directory`,
+      failure_kind: "configuration",
+    });
+  }
+  for (const agent of agents) {
+    const { dirs, dedupes } = agentReadDirs(agent, options);
+    if (dedupes) continue;
+    const seen = new Map<string, string[]>();
+    for (const dir of dirs) {
+      let names: string[];
+      try {
+        names = readdirSync(dir).filter((name) => !name.startsWith("."));
+      } catch {
+        continue;
+      }
+      for (const name of names) seen.set(name, [...(seen.get(name) ?? []), dir]);
+    }
+    const twice = [...seen].filter(([, where]) => where.length > 1);
+    if (twice.length === 0) continue;
+    checks.push({
+      name: `duplicate_skills:${agent}`,
+      ok: false,
+      detail: `${agent} loads ${twice.length} skill(s) twice, from ${[...new Set(twice.flatMap(([, where]) => where))].join(" and ")}: ${twice.map(([name]) => name).join(", ")}`,
+      failure_kind: "configuration",
+    });
+  }
+  return checks;
+}
+
 function syncDriftChecks(
   vaultPath: string,
   manifest: LoadedManifest,

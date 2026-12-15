@@ -4,7 +4,8 @@ import { expandHome } from "./config";
 import { ensurePinIgnored, type PinIgnoreStatus } from "./git-exclude";
 import { loadManifest, resolveManifestPath, resolveSyncSurfaces, type LoadedManifest } from "./manifest";
 import { checkoutRemotes, gitCommonDir, isGitCheckout } from "./project-remotes";
-import { syncProjectTargets, type ProjectGroupInput } from "./sync";
+import { retiredSurfaces } from "./init-agents";
+import { resolveProjectPinDir, retireTarget, syncProjectTargets, type ProjectGroupInput } from "./sync";
 import type { Config } from "./types";
 
 export interface ProjectDirSyncEntry {
@@ -23,7 +24,14 @@ export type ProjectDirSyncResult =
   | { status: "not_git"; path: string }
   | { status: "no_manifest"; path: string }
   | { status: "no_match"; path: string }
-  | { status: "synced"; path: string; groups: string[]; pins: ProjectDirSyncEntry[] };
+  | {
+      status: "synced";
+      path: string;
+      groups: string[];
+      pins: ProjectDirSyncEntry[];
+      /** Pin directories an older skillmux wrote here, under a directory no agent is synced to any more. */
+      retired: { dir: string; removed: string[]; removed_dir: boolean }[];
+    };
 
 function canonical(path: string): string {
   try {
@@ -86,7 +94,8 @@ export async function syncProjectDirectory(
   const localVaultPaths = config.local_vault_paths.map(expandHome);
 
   const pins: ProjectDirSyncEntry[] = [];
-  for (const surface of resolveSyncSurfaces(narrowed, config.agents)) {
+  const surfaces = resolveSyncSurfaces(narrowed, config.agents);
+  for (const surface of surfaces) {
     const names = Object.keys(surface.projectGroups);
     if (names.length === 0) continue;
     const projectGroups: Record<string, ProjectGroupInput> = Object.fromEntries(
@@ -109,5 +118,20 @@ export async function syncProjectDirectory(
       });
     }
   }
-  return { status: "synced", path, groups, pins };
+  // As in sync: once the current pins are in place, empty the ones an older skillmux left under a
+  // retired directory, such as .codex/skills, or Codex would load every pin twice.
+  const planned = new Set(surfaces.map((surface) => surface.dir));
+  const retired: { dir: string; removed: string[]; removed_dir: boolean }[] = [];
+  for (const surface of config.agents.length === 0 ? [] : retiredSurfaces()) {
+    if (planned.has(surface.path)) continue;
+    let pinDir: string;
+    try {
+      pinDir = resolveProjectPinDir(surface.path, path);
+    } catch {
+      continue; // a surface outside home, such as a custom CODEX_HOME, has no pin directory
+    }
+    const result = retireTarget(pinDir, vaultPath, { dryRun });
+    if (result) retired.push({ dir: pinDir, removed: result.removed, removed_dir: result.removedDir });
+  }
+  return { status: "synced", path, groups, pins, retired };
 }

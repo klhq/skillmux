@@ -125,15 +125,29 @@ instruction-file conventions:
 | Agent | Directory |
 | --- | --- |
 | `claude-code` | `~/.claude/skills` |
-| `codex` | `$CODEX_HOME/skills` |
-| `opencode`, `github-copilot`, `windsurf`, `goose`, `hermes`, `pi`, `deepseek-harness`, `openclaw`, `cursor`, `amp`, `factory-droid`, `junie`, `roo-code`, `omp` | `~/.agents/skills` |
+| `codex`, `opencode`, `github-copilot`, `windsurf`, `goose`, `hermes`, `pi`, `deepseek-harness`, `openclaw`, `cursor`, `amp`, `factory-droid`, `junie`, `roo-code`, `omp`, `antigravity` | `~/.agents/skills` |
 | `grok-build` | `~/.grok/skills` |
 | `kiro` | `~/.kiro/skills` (IDE only) |
-| `antigravity` | `~/.gemini/config/skills` |
 
 Several agents read `~/.agents/skills`, so Skillmux syncs that directory once
 however many of them you list. You name agents, never directories, which keeps
-one owner per directory on every machine. The shared vault manifest describes
+one owner per directory on every machine.
+
+The rule behind the table is that every agent sees each skill exactly once.
+Codex also reads `$CODEX_HOME/skills` and Antigravity also reads
+`~/.gemini/config/skills`, but both read `~/.agents/skills` too, and Codex lists a
+skill found in two of its directories twice. So Skillmux writes the shared
+directory for every agent that reads it, and an agent's own directory only when
+it cannot, as with Claude Code. The same holds in a checkout: project pins go to
+`.agents/skills` and `.claude/skills`, the two directories those agents read
+there. Antigravity reads nothing else in a checkout.
+
+A directory an older Skillmux wrote and this one no longer does, such as
+`~/.codex/skills` or a checkout's `.codex/skills`, is retired: `sync` and
+`project sync` remove the links they put there, and the directory too once it is
+empty. `doctor` reports a retired directory that still holds them, a skill an
+agent would load twice, and a managed directory no configured agent is synced
+to, which would otherwise keep serving old skills without a word. The shared vault manifest describes
 skills and projects and holds no hostnames or directory paths.
 
 ## Ownership markers

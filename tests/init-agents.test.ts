@@ -5,6 +5,8 @@ import {
   getAgentDefinition,
   SUPPORTED_AGENT_IDS,
   planAgentSurfaces,
+  retiredSurfaces,
+  surfaceOverlaps,
 } from "../src/init-agents";
 
 describe("init agent registry", () => {
@@ -80,15 +82,12 @@ describe("init agent registry", () => {
     ]);
   });
 
-  test("resolves each surface to its fixed directory, honoring codexHome", () => {
-    const plan = planAgentSurfaces(["claude-code", "codex", "antigravity"], {
-      home: "/home/tester",
-      codexHome: "/srv/codex",
-    });
+  test("resolves each surface to its fixed directory", () => {
+    const plan = planAgentSurfaces(["claude-code", "grok-build", "kiro"], { home: "/home/tester" });
     expect(plan.surfaces.map(({ id, path }) => ({ id, path }))).toEqual([
       { id: "claude-code", path: "/home/tester/.claude/skills" },
-      { id: "codex", path: "/srv/codex/skills" },
-      { id: "antigravity", path: "/home/tester/.gemini/config/skills" },
+      { id: "grok", path: "/home/tester/.grok/skills" },
+      { id: "kiro", path: "/home/tester/.kiro/skills" },
     ]);
   });
 
@@ -127,8 +126,29 @@ describe("init agent registry", () => {
 
   test("every agent maps to a skill directory", () => {
     for (const id of SUPPORTED_AGENT_IDS) {
-      expect(getAgentDefinition(id).skillDirs.length, `${id} declares no skill directory`).toBeGreaterThan(0);
+      expect(getAgentDefinition(id).reads.global.length, `${id} declares no skill directory`).toBeGreaterThan(0);
     }
+  });
+
+  test("no agent reads two directories sync writes, unless it keeps one copy of a duplicate", () => {
+    expect(surfaceOverlaps()).toEqual([]);
+  });
+
+  test("codex and antigravity share ~/.agents/skills with claude-code alongside", () => {
+    const plan = planAgentSurfaces(["claude-code", "codex", "antigravity"], { home: "/home/tester", codexHome: "/srv/codex" });
+
+    expect(plan.surfaces).toEqual([
+      { id: "claude-code", path: "/home/tester/.claude/skills", agents: ["claude-code"] },
+      { id: "agent-skills", path: "/home/tester/.agents/skills", agents: ["codex", "antigravity"] },
+    ]);
+  });
+
+  test("the directories no agent is written to any more are retired", () => {
+    expect(retiredSurfaces({ home: "/home/tester", codexHome: "/srv/codex" })).toEqual([
+      { id: "codex", path: "/srv/codex/skills" },
+      { id: "antigravity", path: "/home/tester/.gemini/config/skills" },
+      { id: "openclaw", path: "/home/tester/.openclaw/skills" },
+    ]);
   });
 
   test("pi and deepseek-harness read the shared directory with the other shared readers", () => {
@@ -145,7 +165,7 @@ describe("init agent registry", () => {
     expect(plan.surfaces).toEqual([
       { id: "agent-skills", path: "/home/tester/.agents/skills", agents: ["openclaw"] },
     ]);
-    expect(getAgentDefinition("openclaw").skillDirs).toEqual(["openclaw", "agent-skills"]);
+    expect(getAgentDefinition("openclaw").reads.global).toEqual(["openclaw", "agent-skills"]);
   });
 
   test("grok-build cannot read the shared directory, so it gets its own", () => {

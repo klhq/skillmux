@@ -12,13 +12,17 @@ import {
   resolveManifestPath,
   resolveSyncSurfaces,
   validateManifest,
+  type LoadedManifest,
 } from "../manifest";
 import { ensurePinIgnored, type PinIgnoreStatus } from "../git-exclude";
 import { cyan, dryRunTag, emitSuccess, isInteractive, warn } from "../output";
+import { retiredSurfaces } from "../init-agents";
 import {
   installPostMergeHook,
   resolveProjectPinDir,
+  readSkillmuxMarker,
   restoreMonolith as restoreMonolithTarget,
+  retireTarget,
   syncProjectTargets,
   syncTarget,
   type ProjectGroupInput,
@@ -127,6 +131,40 @@ export interface ExecuteSyncResult {
   manifestFound: boolean;
   notes: string[];
   dirs: SyncDirSummary[];
+  /** Directories an older skillmux wrote that this one emptied, such as ~/.codex/skills. */
+  retired: RetiredDirSummary[];
+}
+
+interface RetiredDirSummary {
+  dir: string;
+  removed: string[];
+  removed_dir: boolean;
+}
+
+/**
+ * The pin directories an older skillmux wrote in each project checkout, under a surface this
+ * one retired (<checkout>/.codex/skills once Codex moved to .agents/skills). A checkout with
+ * one of ours already agreed to pins, so its new pin directory needs no second approval.
+ */
+function retiredPinDirs(manifest: LoadedManifest, retired: { path: string }[], vaultPath: string): Map<string, string[]> {
+  const byCheckout = new Map<string, string[]>();
+  for (const group of Object.values(manifest.project ?? {})) {
+    for (const path of group.paths) {
+      if (byCheckout.has(path) || !existsSync(path)) continue;
+      const dirs = retired.flatMap(({ path: surfaceDir }) => {
+        let pinDir: string;
+        try {
+          pinDir = resolveProjectPinDir(surfaceDir, path);
+        } catch {
+          return []; // a surface outside home, such as a custom CODEX_HOME, has no pin directory
+        }
+        const marker = existsSync(pinDir) ? readSkillmuxMarker(pinDir) : null;
+        return marker?.role === "target" && marker.vault_path === vaultPath ? [pinDir] : [];
+      });
+      if (dirs.length > 0) byCheckout.set(path, dirs);
+    }
+  }
+  return byCheckout;
 }
 
 /**
@@ -183,7 +221,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
   const vaultPath = expandHome(config.vault_path);
 
   const manifestPath = resolveManifestPath(vaultPath);
-  if (!manifestPath) return { manifestFound: false, notes: [], dirs: [] };
+  if (!manifestPath) return { manifestFound: false, notes: [], dirs: [], retired: [] };
 
   const manifest = loadManifest(await Bun.file(manifestPath).text(), { projectRoots: config.project_roots ?? [] });
   const localVaultPaths = config.local_vault_paths.map(expandHome);
@@ -191,6 +229,11 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
   if (config.agents.length === 0) notes.push(NO_AGENTS_NOTE);
   for (const note of notes) log(`${cyan("note:")} ${note}`);
   const surfaces = resolveSyncSurfaces(manifest, config.agents);
+  const plannedDirs = new Set(surfaces.map((surface) => surface.dir));
+  const retired = config.agents.length === 0
+    ? []
+    : retiredSurfaces().filter((surface) => !plannedDirs.has(surface.path));
+  const retiredPins = retiredPinDirs(manifest, retired, vaultPath);
   // Remotes this machine syncs can match nothing without a root to search. Groups for agents this
   // machine does not run are none of its business.
   if (remotesWithoutRoots(manifest, surfaces.flatMap((surface) => Object.keys(surface.projectGroups)))) {
@@ -249,12 +292,14 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       const unapproved: { groups: string[]; pinDir: string }[] = [];
       // A path in several groups is one directory, so ask about it once, naming every group.
       const dirGroups = new Map<string, string[]>();
+      const migrating = new Set<string>();
       for (const groupName of groupNames) {
         for (const path of surface.projectGroups[groupName]!.paths) {
           // Mirror syncProjectTargets' own `if (!existsSync(path)) continue` so we
           // never prompt for a project path it would silently skip anyway.
           if (!existsSync(path)) continue;
           const pinDir = resolveProjectPinDir(surface.dir, path);
+          if (retiredPins.has(path)) migrating.add(pinDir);
           const groups = dirGroups.get(pinDir) ?? [];
           if (!groups.includes(groupName)) groups.push(groupName);
           dirGroups.set(pinDir, groups);
@@ -262,7 +307,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       }
       const approvedDirs = new Set<string>();
       for (const [pinDir, groups] of dirGroups) {
-        if (dryRun || existsSync(pinDir) || (await confirmNewProjectDir(`${groups.join(", ")} -> ${pinDir}`, pinDir, yes, interactive, log))) {
+        if (dryRun || existsSync(pinDir) || migrating.has(pinDir) || (await confirmNewProjectDir(`${groups.join(", ")} -> ${pinDir}`, pinDir, yes, interactive, log))) {
           approvedDirs.add(pinDir);
         } else {
           unapproved.push({ groups, pinDir });
@@ -333,7 +378,19 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     summaries.push(summary);
   }
 
-  return { manifestFound: true, notes, dirs: summaries };
+  // Only after every planned directory synced, so a failed sync leaves the old copies in place.
+  const retiredSummaries: RetiredDirSummary[] = [];
+  if (!restoreMonolith) {
+    const suffix = dryRun ? ` ${dryRunTag()}` : "";
+    for (const dir of [...retired.map((surface) => surface.path), ...[...retiredPins.values()].flat()]) {
+      const result = retireTarget(dir, vaultPath, { dryRun });
+      if (!result) continue;
+      log(`${dir}: retired, no agent is synced here any more: -${result.removed.length}${result.removedDir ? ", directory removed" : ""}${suffix}`);
+      retiredSummaries.push({ dir, removed: result.removed, removed_dir: result.removedDir });
+    }
+  }
+
+  return { manifestFound: true, notes, dirs: summaries, retired: retiredSummaries };
 }
 
 export async function runSync(args: string[]): Promise<void> {
@@ -381,7 +438,7 @@ export async function runSync(args: string[]): Promise<void> {
   }
   emitSuccess(
     { isJson },
-    { hook_installed: hookInstalled ?? null, vault_update: vaultUpdate, notes: result.notes, dirs: result.dirs },
+    { hook_installed: hookInstalled ?? null, vault_update: vaultUpdate, notes: result.notes, dirs: result.dirs, retired: result.retired },
     () => {},
   );
 }

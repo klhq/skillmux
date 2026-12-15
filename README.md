@@ -309,13 +309,13 @@ Read [MCP routing](docs/mcp-routing.md) for transports, client instructions, ret
 | Agent | Native skill delivery | `init --register-mcp` |
 | --- | --- | --- |
 | Claude Code (`claude-code`) | `~/.claude/skills` | Yes |
-| Codex (`codex`) | `$CODEX_HOME/skills` or `~/.codex/skills` | Yes |
+| Codex (`codex`) | Shared `~/.agents/skills` | Yes |
 | Pi (`pi`) | Shared `~/.agents/skills` | Yes |
 | Amp (`amp`) | Shared `~/.agents/skills` | Local stdio only |
 | OpenCode, GitHub Copilot, Windsurf, Goose, Hermes, DeepSeek Harness, OpenClaw, Cursor, Factory Droid, Junie, Roo Code, omp | Shared `~/.agents/skills` | No, register in the agent |
 | Grok Build (`grok-build`) | `~/.grok/skills` | No, register in the agent |
 | Kiro (`kiro`) | `~/.kiro/skills`, IDE only | No, register in the agent |
-| Antigravity (`antigravity`) | `~/.gemini/config/skills` | No, register in the agent |
+| Antigravity (`antigravity`) | Shared `~/.agents/skills` | No, register in the agent |
 
 [Concepts](docs/concepts.md#agents) lists every agent ID. Other tools are not
 supported yet; each new one needs an entry in the agent registry. Skillmux preserves existing instruction files and unmanaged content
