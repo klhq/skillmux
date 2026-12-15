@@ -136,6 +136,7 @@ usage:
   skillmux project init [path] [--name <group>] [--skill <skill_id>...]
                 [--agent <name>...] [--register-mcp]
                 [--no-sync] [--interactive|--yes|--dry-run] [--json]
+  skillmux project sync [path] [--dry-run] [--json]
   skillmux project list
   skillmux project show <group>
   skillmux project add-path <group> [path] --yes
@@ -165,6 +166,16 @@ renamed directory and a different layout on another machine. add-remote takes
 a remote, a clone URL, or a checkout (the current directory by default), whose
 origin remote it records. project init records a checkout's remote instead of
 its path when project_roots reach it.
+
+project sync places the pins of one checkout (the current one by default)
+without pulling the vault, syncing core skills or searching project_roots.
+Run it in a checkout that appeared after the last sync, such as a new git
+worktree. A group owns the checkout when one of its remotes matches, or when
+one of its paths is this checkout or another worktree of the same repository,
+so the checkout can live outside project_roots. Naming the checkout is the
+approval sync otherwise asks for. A directory outside git, or one no group
+owns, is left alone and the command still exits 0, so a hook can run it on
+every new checkout.
 
 --register-mcp is the project-local counterpart to "skillmux init
 --register-mcp": only for claude-code (the only agent whose own CLI has a

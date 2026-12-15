@@ -222,8 +222,9 @@ at most four levels below a root, stops at a checkout (repositories nested in
 another are not found), and skips hidden directories, `node_modules`,
 directories it cannot read, and symlinks below a root. A checkout reached only
 through a symlink is therefore not found; list a root that contains it, or its
-path. Linked worktrees are found like any checkout. A checkout matches when any
-of its remotes does, so a fork with an `upstream` remote also matches the
+path. Linked worktrees are found like any checkout, but only those that exist
+when `sync` runs; `skillmux project sync` pins a worktree created later. A
+checkout matches when any of its remotes does, so a fork with an `upstream` remote also matches the
 upstream repository. Every checkout that matches gets the group's skills, and a
 new pin directory still asks for approval as it does for a path.
 

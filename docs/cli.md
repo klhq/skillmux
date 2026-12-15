@@ -415,6 +415,37 @@ never synced is listed under `not_approved` until `skillmux sync --yes` creates
 its directory. Run `skillmux sync` after the other maintenance commands to
 materialize the new state.
 
+### One checkout (`skillmux project sync`)
+
+```sh
+skillmux project sync [path] [--dry-run] [--json]
+```
+
+`sync` places project pins only in checkouts that exist when it runs, so a git
+worktree created afterwards has none until the next sync. `project sync` fills
+that gap for one checkout: the Git root of `path`, or of the current directory.
+It does not pull the vault, sync core skills or search `project_roots`, so it
+is cheap enough to run every time a worktree is created.
+
+A group owns the checkout when one of the checkout's remotes is in the group's
+`remotes`, or when one of the group's `paths` is this checkout or another
+worktree of the same repository. The checkout does not have to sit under
+`project_roots`. Each owning group's skills land in the checkout for every
+configured agent the group is attached to, exactly as `sync` would place them,
+and the pin directory is added to `.git/info/exclude` when git does not already
+ignore it. Linked worktrees share that file with their main checkout.
+
+Naming the checkout approves creating its pin directory, so `--yes` is not
+needed. When the directory is outside git, or no group owns it, the command
+changes nothing and exits 0, which lets a hook run it on every new checkout.
+The JSON `status` is `synced`, `no_match`, `not_git` or `no_manifest`.
+
+A Claude Code `SessionStart` hook can call it for the session's directory:
+
+```sh
+skillmux project sync "$CLAUDE_PROJECT_DIR" >/dev/null 2>&1 || true
+```
+
 ---
 
 ## Sync (`skillmux sync`)
