@@ -291,7 +291,7 @@ describe("the CLI with project remotes", () => {
     renameSync(m.repo, renamed);
     const sync = await m.run(["sync", "--yes"]);
     expect(sync.exitCode).toBe(0);
-    expect(lstatSync(join(renamed, ".claude", "skills", "demo-skill")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(renamed, ".claude", "skills", "demo-skill")).isDirectory()).toBe(true);
   });
 
   test("without project_roots, project init records the path", async () => {

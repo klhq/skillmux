@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,22 +16,40 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homeDirectory } from "./config";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { findSymlinks } from "./install";
-import { resolveSkillRoot } from "./vault";
+import { hashSkillContent } from "./provenance";
+import { listSupportingFiles, resolveSkillRoot } from "./vault";
 
 export const SKILLMUX_MARKER_FILENAME = ".skillmux";
 export const LEGACY_MARKER_FILENAME = ".skr";
 
 export interface SkillmuxMarker {
-  schema_version?: 1;
+  /** 2 marks a directory of copies (mode "copy"). An older skillmux refuses it instead of
+   *  unlinking copies it takes for links. */
+  schema_version?: 1 | 2;
   managed_by: "skillmux" | "skr";
   role: "target" | "local_vault";
   target?: string;
   vault_path?: string;
   managed_entries?: string[];
+  /** Only with schema_version 2. */
+  mode?: "copy";
+  /** Only with schema_version 2: each managed entry's content hash when skillmux wrote it.
+   *  A copy whose hash differs was edited in place, and skillmux leaves it alone. */
+  entry_hashes?: Record<string, string>;
   created_at: string;
 }
+
+/**
+ * How a target directory receives skills. Agent directories under home hold links into the
+ * vault, so they follow it without a sync. Project pin directories hold copies: they live inside
+ * a checkout, and Antigravity does not load a skill in a checkout that links outside it.
+ */
+export type TargetMode = "link" | "copy";
+
+/** Prefix of the directories a copy is assembled in before it is renamed into place. */
+const STAGING_PREFIX = ".skillmux-staging-";
 
 function normalizeMarker(raw: Omit<SkillmuxMarker, "role"> & { role?: SkillmuxMarker["role"] }): SkillmuxMarker {
   return { ...raw, role: raw.role ?? "target" };
@@ -38,7 +57,9 @@ function normalizeMarker(raw: Omit<SkillmuxMarker, "role"> & { role?: SkillmuxMa
 
 function validateMarker(marker: SkillmuxMarker, path: string): SkillmuxMarker {
   if (marker.schema_version === undefined) return marker;
-  if (marker.schema_version !== 1) throw new Error(`${path}: unsupported marker schema_version`);
+  if (marker.schema_version !== 1 && marker.schema_version !== 2) {
+    throw new Error(`${path}: unsupported marker schema_version`);
+  }
   if (marker.managed_by !== "skillmux") throw new Error(`${path}: invalid managed_by`);
   if (marker.role !== "target" && marker.role !== "local_vault") {
     throw new Error(`${path}: invalid role`);
@@ -52,6 +73,18 @@ function validateMarker(marker: SkillmuxMarker, path: string): SkillmuxMarker {
     }
     if (!Array.isArray(marker.managed_entries) || marker.managed_entries.some((entry) => typeof entry !== "string")) {
       throw new Error(`${path}: target marker is missing managed_entries`);
+    }
+    if (marker.schema_version === 2) {
+      const hashes = marker.entry_hashes;
+      if (marker.mode !== "copy") throw new Error(`${path}: schema_version 2 marker must have mode "copy"`);
+      if (
+        typeof hashes !== "object" || hashes === null || Array.isArray(hashes) ||
+        Object.values(hashes).some((hash) => typeof hash !== "string") ||
+        Object.keys(hashes).length !== marker.managed_entries.length ||
+        marker.managed_entries.some((entry) => !Object.hasOwn(hashes, entry))
+      ) {
+        throw new Error(`${path}: entry_hashes must hold one hash for each managed entry`);
+      }
     }
   } else if (typeof marker.vault_path !== "string" || marker.vault_path.length === 0) {
     throw new Error(`${path}: local_vault marker is missing vault_path`);
@@ -72,22 +105,36 @@ export function readSkillmuxMarker(dir: string): SkillmuxMarker | null {
   return null;
 }
 
+/** Writes a link directory's marker, or, given `entryHashes`, a copy directory's. */
 function writeTargetMarker(
   dir: string,
   targetName: string,
   vaultPath: string,
   managedEntries: string[],
   createdAt = new Date().toISOString(),
+  entryHashes?: Record<string, string>,
 ): void {
-  const marker: SkillmuxMarker = {
-    schema_version: 1,
-    managed_by: "skillmux",
-    role: "target",
-    target: targetName,
-    vault_path: vaultPath,
-    managed_entries: managedEntries,
-    created_at: createdAt,
-  };
+  const marker: SkillmuxMarker = entryHashes === undefined
+    ? {
+        schema_version: 1,
+        managed_by: "skillmux",
+        role: "target",
+        target: targetName,
+        vault_path: vaultPath,
+        managed_entries: managedEntries,
+        created_at: createdAt,
+      }
+    : {
+        schema_version: 2,
+        managed_by: "skillmux",
+        role: "target",
+        target: targetName,
+        vault_path: vaultPath,
+        managed_entries: managedEntries,
+        mode: "copy",
+        entry_hashes: Object.fromEntries(managedEntries.map((name) => [name, entryHashes[name]!])),
+        created_at: createdAt,
+      };
   const markerPath = join(dir, SKILLMUX_MARKER_FILENAME);
   const serialized = JSON.stringify(marker, null, 2);
   if (!existsSync(markerPath) || readFileSync(markerPath, "utf-8") !== serialized) {
@@ -152,6 +199,12 @@ export interface SyncTargetResult {
   /** Set when an existing directory without a marker was taken over (see
    *  SyncTargetOptions.adoptUnmarked). */
   adopted?: boolean;
+  /** Copy mode only: copies replaced because the vault's skill changed, or links an older
+   *  skillmux left that became copies. */
+  updated?: string[];
+  /** Copy mode only: entries edited in place since skillmux wrote them. They stay as they are,
+   *  even when no longer pinned, until someone deletes them. */
+  modified?: string[];
 }
 
 export interface SyncTargetOptions {
@@ -164,6 +217,8 @@ export interface SyncTargetOptions {
    * and a same-named entry in the way of a core skill still fails as a collision.
    */
   adoptUnmarked?: boolean;
+  /** "link" (the default) for agent directories, "copy" for project pin directories. */
+  mode?: TargetMode;
 }
 
 /** Splits `skillIds` into those safe to symlink into a target and those refused
@@ -195,8 +250,23 @@ function assertAdoptableDir(dir: string, vaultPath: string): void {
 
 export function syncTarget(params: SyncTargetParams, options: SyncTargetOptions = {}): SyncTargetResult {
   const { vaultPath, targetDir, targetName, coreSkillIds, localVaultPaths = [] } = params;
-  const { dryRun = false, adoptUnmarked = false } = options;
+  const { dryRun = false, adoptUnmarked = false, mode = "link" } = options;
   const skillSource = (skillId: string) => resolveSkillRoot(skillId, vaultPath, localVaultPaths) ?? vaultPath;
+
+  if (mode === "copy" && !existsSync(targetDir)) {
+    const fresh: SkillmuxMarker = {
+      schema_version: 2,
+      managed_by: "skillmux",
+      role: "target",
+      target: targetName,
+      vault_path: vaultPath,
+      managed_entries: [],
+      mode: "copy",
+      entry_hashes: {},
+      created_at: new Date().toISOString(),
+    };
+    return syncCopies({ targetDir, targetName, vaultPath, coreSkillIds, skillSource, marker: fresh, dryRun });
+  }
 
   if (!existsSync(targetDir)) {
     const { syncable, skipped } = partitionSyncable(coreSkillIds, skillSource);
@@ -258,6 +328,16 @@ export function syncTarget(params: SyncTargetParams, options: SyncTargetOptions 
       `${targetDir} marker recorded vault_path ${marker.vault_path}, currently configured vault_path is ${vaultPath}`,
     );
   }
+  const renamed = {
+    ...(renamedFrom === undefined ? {} : { renamedFrom }),
+    ...(adopted ? { adopted } : {}),
+  };
+  if (mode === "copy") {
+    return { ...syncCopies({ targetDir, targetName, vaultPath, coreSkillIds, skillSource, marker, dryRun }), ...renamed };
+  }
+  if (marker.schema_version === 2) {
+    throw new Error(`${targetDir} holds copies of skills, not links; skillmux syncs only project pin directories that way`);
+  }
 
   const desired = new Set(coreSkillIds);
   const existing = readdirSync(targetDir).filter((name) => name !== SKILLMUX_MARKER_FILENAME && name !== LEGACY_MARKER_FILENAME);
@@ -270,10 +350,6 @@ export function syncTarget(params: SyncTargetParams, options: SyncTargetOptions 
   const removed = [...managedEntries].filter((name) => existing.includes(name) && !desired.has(name));
   const addedCandidates = coreSkillIds.filter((skillId) => !existing.includes(skillId));
   const { syncable: added, skipped } = partitionSyncable(addedCandidates, skillSource);
-  const renamed = {
-    ...(renamedFrom === undefined ? {} : { renamedFrom }),
-    ...(adopted ? { adopted } : {}),
-  };
   if (dryRun) return { added, removed, skipped, ...renamed };
 
   for (const name of removed) unlinkSync(join(targetDir, name));
@@ -287,6 +363,179 @@ export function syncTarget(params: SyncTargetParams, options: SyncTargetOptions 
   );
 
   return { added, removed, skipped, ...renamed };
+}
+
+/** Removes one directory entry. A link goes, never what it points at. */
+function removeEntry(path: string): void {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (stat.isSymbolicLink() || !stat.isDirectory()) unlinkSync(path);
+  else rmSync(path, { recursive: true, force: true });
+}
+
+/** The content hash of a real skill directory, or undefined for anything else: a link, a file,
+ *  a directory without SKILL.md, or one that holds a link. */
+function copyHash(path: string): string | undefined {
+  try {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
+    return hashSkillContent(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The vault skill's hash, or undefined when it cannot be copied safely: it is missing, or it
+ *  holds a link (see SyncTargetResult.skipped). */
+function sourceHash(source: string): string | undefined {
+  try {
+    if (findSymlinks(source).length > 0) return undefined;
+    return hashSkillContent(source);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Copies a vault skill into `dir` under `name` and returns the copy's hash. It copies exactly
+ * what the hash covers: SKILL.md and the supporting files. The copy is assembled beside its final
+ * place and renamed in. Node has no rename-exchange, so an entry already there steps aside first:
+ * an agent that lists the directory in between misses this skill, but never sees half of it.
+ */
+function installCopy(dir: string, name: string, source: string): string {
+  const staging = join(dir, `${STAGING_PREFIX}${name}.${process.pid}`);
+  const aside = `${staging}.old`;
+  const dest = join(dir, name);
+  removeEntry(staging);
+  try {
+    for (const rel of ["SKILL.md", ...listSupportingFiles(dirname(source), basename(source))]) {
+      const to = join(staging, rel);
+      mkdirSync(dirname(to), { recursive: true });
+      copyFileSync(join(source, rel), to);
+    }
+    const hash = hashSkillContent(staging);
+    if (lstatSync(dest, { throwIfNoEntry: false })) {
+      renameSync(dest, aside);
+      try {
+        renameSync(staging, dest);
+      } catch (error) {
+        renameSync(aside, dest);
+        throw error;
+      }
+      removeEntry(aside);
+    } else {
+      renameSync(staging, dest);
+    }
+    return hash;
+  } catch (error) {
+    removeEntry(staging);
+    throw error;
+  }
+}
+
+interface SyncCopiesParams {
+  targetDir: string;
+  targetName: string;
+  vaultPath: string;
+  coreSkillIds: string[];
+  skillSource: (skillId: string) => string;
+  marker: SkillmuxMarker;
+  dryRun: boolean;
+}
+
+/**
+ * Syncs a directory of copies. A copy skillmux wrote is replaced when the vault's skill changes
+ * and removed when it is no longer pinned. A copy whose content no longer matches the hash in the
+ * marker was edited in place: it is reported as modified and left alone, pinned or not, since
+ * overwriting it would lose someone's work. Links an older skillmux wrote become copies.
+ */
+function syncCopies(params: SyncCopiesParams): SyncTargetResult {
+  const { targetDir, targetName, vaultPath, coreSkillIds, skillSource, marker, dryRun } = params;
+  // A schema 1 marker lists links; its entries have no recorded hash.
+  const recorded = marker.schema_version === 2 ? marker.entry_hashes ?? {} : undefined;
+  const managed = new Set(marker.managed_entries ?? []);
+  const present = existsSync(targetDir);
+  const existing = present
+    ? readdirSync(targetDir).filter(
+        (name) => name !== SKILLMUX_MARKER_FILENAME && name !== LEGACY_MARKER_FILENAME && !name.startsWith(STAGING_PREFIX),
+      )
+    : [];
+  const collisions = coreSkillIds.filter((skillId) => existing.includes(skillId) && !managed.has(skillId));
+  if (collisions.length > 0) {
+    throw new Error(`unmanaged entry collisions in ${targetDir}: ${collisions.join(", ")}`);
+  }
+
+  const state = (name: string): "absent" | "link" | "clean" | "modified" => {
+    const path = join(targetDir, name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return "absent";
+    if (recorded === undefined) return stat.isSymbolicLink() ? "link" : "modified";
+    const hash = copyHash(path);
+    return hash !== undefined && hash === recorded[name] ? "clean" : "modified";
+  };
+
+  const desired = new Set(coreSkillIds);
+  // The hash each kept entry ends up with. An edited entry keeps the hash skillmux wrote, or ""
+  // when there was none, so it never matches again until someone deletes it.
+  const hashes: Record<string, string> = Object.create(null);
+  const added: string[] = [];
+  const updated: string[] = [];
+  const removed: string[] = [];
+  const modified: string[] = [];
+  const skipped: string[] = [];
+  const writes: string[] = [];
+  const dropLinks: string[] = [];
+
+  for (const skillId of coreSkillIds) {
+    const current = state(skillId);
+    if (current === "modified") {
+      modified.push(skillId);
+      hashes[skillId] = recorded?.[skillId] ?? "";
+      continue;
+    }
+    const wanted = sourceHash(join(skillSource(skillId), skillId));
+    if (current === "clean" && (wanted === undefined || wanted === recorded![skillId])) {
+      // Unchanged, or the vault's new version cannot be copied: keep the copy we have.
+      if (wanted === undefined) skipped.push(skillId);
+      hashes[skillId] = recorded![skillId]!;
+      continue;
+    }
+    if (wanted === undefined) {
+      skipped.push(skillId);
+      if (current === "link") dropLinks.push(skillId);
+      continue;
+    }
+    (current === "absent" ? added : updated).push(skillId);
+    writes.push(skillId);
+  }
+  for (const name of managed) {
+    if (desired.has(name)) continue;
+    const current = state(name);
+    if (current === "absent") continue;
+    if (current === "modified") {
+      modified.push(name);
+      hashes[name] = recorded?.[name] ?? "";
+      continue;
+    }
+    removed.push(name);
+  }
+
+  const result = { added, removed, skipped, updated, modified };
+  if (dryRun) return result;
+
+  mkdirSync(targetDir, { recursive: true });
+  // Left by a sync that died midway.
+  for (const name of readdirSync(targetDir)) {
+    if (name.startsWith(STAGING_PREFIX)) removeEntry(join(targetDir, name));
+  }
+  for (const name of [...removed, ...dropLinks]) removeEntry(join(targetDir, name));
+  for (const skillId of writes) hashes[skillId] = installCopy(targetDir, skillId, join(skillSource(skillId), skillId));
+  const entries = [
+    ...coreSkillIds.filter((skillId) => Object.hasOwn(hashes, skillId)),
+    ...modified.filter((name) => !desired.has(name)),
+  ];
+  writeTargetMarker(targetDir, targetName, vaultPath, entries, marker.created_at, hashes);
+  return result;
 }
 
 export interface AdoptTargetResult {
@@ -338,9 +587,11 @@ export function planTargetMarkerRehome(
   const marker = readSkillmuxMarker(dir);
   if (!marker) throw new Error(`${dir} is not owned by skillmux`);
   if (marker.role !== "target") throw new Error(`${dir} has a local_vault marker, not target ownership`);
-  if (marker.schema_version !== 1) {
+  if (marker.schema_version === undefined) {
     throw new Error(`${dir} has a legacy marker; rehome requires schema_version 1`);
   }
+  // Copies do not point into the vault, so moving it changes only what the marker records.
+  if (marker.schema_version === 2) return { dir, markerPath, marker, targetName, links: [] };
 
   const links: TargetLinkRehomePlan[] = [];
   for (const skillId of marker.managed_entries ?? []) {
@@ -387,6 +638,7 @@ export function applyTargetMarkerRehome(plans: TargetMarkerRehomePlan[], vaultPa
         vaultPath,
         plan.marker.managed_entries ?? [],
         plan.marker.created_at,
+        plan.marker.entry_hashes,
       );
       completedMarkers.push(plan);
     }
@@ -476,24 +728,30 @@ export interface RetireTargetResult {
 
 /**
  * Empties a directory this skillmux no longer writes, such as ~/.codex/skills now that Codex
- * reads ~/.agents/skills: it removes the links its marker lists, then the marker, then the
- * directory if nothing is left. Anything skillmux did not create stays. Returns undefined, and
- * touches nothing, unless the directory is a real directory whose target marker names this
- * vault: a symlink, an unmarked directory or one synced from another vault is not ours to empty.
+ * reads ~/.agents/skills: it removes the links or unedited copies its marker lists, then the
+ * marker, then the directory if nothing is left. Anything skillmux did not create, or a copy
+ * edited since, stays. Returns undefined, and touches nothing, unless the directory is a real
+ * directory whose target marker names this vault: a symlink, an unmarked directory or one synced
+ * from another vault is not ours to empty.
  */
 export function retireTarget(dir: string, vaultPath: string, options: { dryRun?: boolean } = {}): RetireTargetResult | undefined {
   if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return undefined;
   const marker = readSkillmuxMarker(dir);
   if (!marker || marker.role !== "target" || marker.vault_path !== vaultPath) return undefined;
-  // Sync only ever creates links, so a managed name that is now a real file was replaced by hand.
-  const removed = (marker.managed_entries ?? []).filter(
-    (name) => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink() === true,
-  );
+  // A link directory holds only links, so a managed name that is now a real file was replaced by
+  // hand. A copy directory's entries must still match the hash skillmux wrote.
+  const hashes = marker.schema_version === 2 ? marker.entry_hashes ?? {} : undefined;
+  const removed = (marker.managed_entries ?? []).filter((name) => {
+    const path = join(dir, name);
+    if (hashes === undefined) return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+    const hash = copyHash(path);
+    return hash !== undefined && hash === hashes[name];
+  });
   const leftover = readdirSync(dir).filter(
     (name) => name !== SKILLMUX_MARKER_FILENAME && name !== LEGACY_MARKER_FILENAME && !removed.includes(name),
   );
   if (options.dryRun) return { dir, removed, removedDir: leftover.length === 0 };
-  for (const name of removed) unlinkSync(join(dir, name));
+  for (const name of removed) removeEntry(join(dir, name));
   rmSync(join(dir, SKILLMUX_MARKER_FILENAME), { force: true });
   rmSync(join(dir, LEGACY_MARKER_FILENAME), { force: true });
   if (leftover.length === 0) rmdirSync(dir);
@@ -560,8 +818,9 @@ export function syncProjectTargets(
     pinDir,
     ...syncTarget(
       { vaultPath, targetDir: pinDir, targetName, coreSkillIds: Object.keys(sources), localVaultPaths },
-      // Never adoptUnmarked: a pin directory is created only after its own approval.
-      { dryRun: options.dryRun },
+      // Never adoptUnmarked: a pin directory is created only after its own approval. Copies,
+      // because a skill in a checkout that links outside it is not loaded by every agent.
+      { dryRun: options.dryRun, mode: "copy" },
     ),
   }));
 }
@@ -595,11 +854,15 @@ export interface TargetDrift {
   groups?: string[];
   added: string[];
   removed: string[];
+  /** Copies the vault has moved past. */
+  updated: string[];
 }
 
 export interface SyncDriftReport {
   /** Targets whose contents do not match what the manifest pins. */
   drifted: TargetDrift[];
+  /** Pin copies edited in place, which sync leaves alone. */
+  modified: { target: string; targetDir: string; names: string[] }[];
   /** Targets a dry-run could not plan, e.g. an unadopted or collided directory. */
   unplannable: { target: string; targetDir: string; reason: string }[];
 }
@@ -629,11 +892,11 @@ export function planSyncDrift(params: {
   coreSkillIds: string[];
 }): SyncDriftReport {
   const { vaultPath, targets, coreSkillIds, localVaultPaths = [] } = params;
-  const report: SyncDriftReport = { drifted: [], unplannable: [] };
+  const report: SyncDriftReport = { drifted: [], modified: [], unplannable: [] };
 
   for (const target of targets) {
     const record = (drift: TargetDrift) => {
-      if (drift.added.length > 0 || drift.removed.length > 0) report.drifted.push(drift);
+      if (drift.added.length > 0 || drift.removed.length > 0 || drift.updated.length > 0) report.drifted.push(drift);
     };
     try {
       const core = syncTarget(
@@ -646,7 +909,7 @@ export function planSyncDrift(params: {
         },
         { dryRun: true, adoptUnmarked: true },
       );
-      record({ target: target.name, targetDir: target.dir, added: core.added, removed: core.removed });
+      record({ target: target.name, targetDir: target.dir, added: core.added, removed: core.removed, updated: [] });
 
       for (const result of syncProjectTargets(
         {
@@ -664,7 +927,11 @@ export function planSyncDrift(params: {
           groups: result.groups,
           added: result.added,
           removed: result.removed,
+          updated: result.updated ?? [],
         });
+        if (result.modified?.length) {
+          report.modified.push({ target: target.name, targetDir: result.pinDir, names: result.modified });
+        }
       }
     } catch (error) {
       report.unplannable.push({

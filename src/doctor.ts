@@ -399,11 +399,20 @@ function syncDriftChecks(
         : `${drift.drifted
             .map(
               (entry) =>
-                `${entry.targetDir}${entry.groups ? ` [${entry.groups.map((group) => `project.${group}`).join(", ")}]` : ""} +${entry.added.length} -${entry.removed.length}`,
+                `${entry.targetDir}${entry.groups ? ` [${entry.groups.map((group) => `project.${group}`).join(", ")}]` : ""} +${entry.added.length} -${entry.removed.length}${entry.updated.length > 0 ? ` ~${entry.updated.length}` : ""}`,
             )
             .join("; ")} — run: skillmux sync`,
     failure_kind: drift.drifted.length === 0 ? undefined : "configuration",
   });
+  // Sync leaves an edited copy alone, so it would fall behind the vault without a word.
+  for (const entry of drift.modified) {
+    checks.push({
+      name: `modified_pin:${entry.targetDir}`,
+      ok: false,
+      detail: `${entry.names.join(", ")} edited since skillmux copied it, so sync no longer updates it; move the change into the vault, then delete the copy and run: skillmux sync`,
+      failure_kind: "configuration",
+    });
+  }
   checks.push(pinIgnoreCheck(surfaces));
   return checks;
 }

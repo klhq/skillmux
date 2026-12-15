@@ -1300,6 +1300,27 @@ describe("skillmux core CLI", () => {
     }
   });
 
+  test("project sync copies pins, and leaves a copy edited in the checkout as it is", async () => {
+    const repo = gitCheckout("https://github.com/acme/demo.git");
+    projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["antigravity"]`]);
+    try {
+      expect((await runWithAgents(["antigravity"], "project", "sync", repo)).exitCode).toBe(0);
+      const copy = join(repo, ".agents", "skills", "first-skill");
+      expect(lstatSync(copy).isSymbolicLink()).toBe(false);
+      writeFileSync(join(copy, "SKILL.md"), "---\nname: first-skill\n---\n\nedited here\n");
+
+      const result = await runWithAgents(["antigravity"], "project", "sync", repo);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain("left first-skill as is");
+      expect(readFileSync(join(copy, "SKILL.md"), "utf8")).toContain("edited here");
+      const json = JSON.parse((await runWithAgents(["antigravity"], "project", "sync", repo, "--json")).stdout).data;
+      expect(json.pins[0].modified).toEqual(["first-skill"]);
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
   test("project sync moves a checkout's codex pins from .codex/skills to .agents/skills", async () => {
     const repo = gitCheckout("https://github.com/acme/demo.git");
     projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["claude-code", "codex"]`]);
@@ -1308,9 +1329,12 @@ describe("skillmux core CLI", () => {
       expect((await runWithAgents(["claude-code"], "project", "sync", repo)).exitCode).toBe(0);
       const old = join(repo, ".codex", "skills");
       mkdirSync(old, { recursive: true });
-      cpSync(join(repo, ".claude", "skills", "first-skill"), join(old, "first-skill"), { verbatimSymlinks: true });
-      const marker = JSON.parse(readFileSync(join(repo, ".claude", "skills", ".skillmux"), "utf8"));
-      writeFileSync(join(old, ".skillmux"), JSON.stringify({ ...marker, target: "codex" }));
+      const { vault_path: vaultPath, created_at } = JSON.parse(readFileSync(join(repo, ".claude", "skills", ".skillmux"), "utf8"));
+      symlinkSync(join(vaultPath, "first-skill"), join(old, "first-skill"));
+      writeFileSync(
+        join(old, ".skillmux"),
+        JSON.stringify({ schema_version: 1, managed_by: "skillmux", role: "target", target: "codex", vault_path: vaultPath, managed_entries: ["first-skill"], created_at }),
+      );
       writeFileSync(join(old, "NOTES.md"), "ours\n");
 
       const result = await runWithAgents(["claude-code", "codex"], "project", "sync", repo, "--json");

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { lstatSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDirs, createRemote, git, tempDir } from "./git-remote-fixture";
 
@@ -41,8 +41,8 @@ describe("skillmux sync with a ~ project path", () => {
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: expect.not.stringContaining("error") });
     expect(stdout).toContain(join(repo, ".claude", "skills"));
     const pin = join(repo, ".claude", "skills", "demo-skill");
-    expect(lstatSync(pin).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(pin)).toBe(join(vault, "demo-skill"));
+    expect(lstatSync(pin).isDirectory()).toBe(true);
+    expect(readFileSync(join(pin, "SKILL.md"), "utf-8")).toBe(readFileSync(join(vault, "demo-skill", "SKILL.md"), "utf-8"));
   });
 
   test("keeps the pin directory out of git status in a pinned repo", async () => {
@@ -75,7 +75,7 @@ describe("skillmux sync with a ~ project path", () => {
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
 
     expect(exitCode).toBe(0);
-    expect(lstatSync(join(repo, ".claude", "skills", "demo-skill")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(repo, ".claude", "skills", "demo-skill")).isDirectory()).toBe(true);
     expect(git(repo, "status", "--porcelain")).toBe("");
     expect(JSON.parse(stdout).data.dirs[0].projects[0].git_ignore).toBe("excluded");
   });
