@@ -159,17 +159,18 @@ this list. You never name a directory yourself:
 | Agent | Directory |
 |---|---|
 | `claude-code` | `~/.claude/skills` |
-| `codex` | `$CODEX_HOME/skills` (default `~/.codex/skills`) |
-| `opencode`, `github-copilot`, `windsurf`, `goose`, `hermes`, `pi`, `deepseek-harness`, `openclaw`, `cursor`, `amp`, `factory-droid`, `junie`, `roo-code`, `omp` | `~/.agents/skills` |
+| `codex`, `opencode`, `github-copilot`, `windsurf`, `goose`, `hermes`, `pi`, `deepseek-harness`, `openclaw`, `cursor`, `amp`, `factory-droid`, `junie`, `roo-code`, `omp`, `antigravity` | `~/.agents/skills` |
 | `grok-build` | `~/.grok/skills` |
 | `kiro` | `~/.kiro/skills` (IDE only) |
-| `antigravity` | `~/.gemini/config/skills` |
 
-Some agents read more than one directory. `openclaw` reads `~/.openclaw/skills`
-and `~/.agents/skills`, and the second is where Skillmux pins for it. Writing a
-skill to both would list it twice and trigger OpenClaw's precedence rules, so
+Some agents read more than one directory. `codex` reads `$CODEX_HOME/skills`,
+`openclaw` reads `~/.openclaw/skills` and `antigravity` reads
+`~/.gemini/config/skills`, and all three also read `~/.agents/skills`, which is
+where Skillmux pins for them. Writing a skill to both would list it twice, so
 Skillmux picks the shared directory whenever an agent can read it and uses an
-agent's own directory only when it cannot.
+agent's own directory only when it cannot. Older versions gave Codex and
+Antigravity their own directories; `sync` now empties what it left there (see
+[Concepts](concepts.md#agents)).
 
 Agents that share a directory share one sync, so listing `opencode` and
 `hermes` together fills `~/.agents/skills` once. An unknown name fails config
@@ -187,8 +188,8 @@ template instead, since the next render replaces whatever the CLI wrote.
 
 Because `agents` lives in this machine's own config, `sync` creates an agent
 directory the first time without asking. Nothing in the shared vault can point
-it somewhere new. If the agent already created the directory itself, as Codex
-does with `~/.codex/skills/.system`, `sync` adopts it: it writes the
+it somewhere new. If the directory already exists without a marker, for example
+because another tool installed skills there, `sync` adopts it: it writes the
 `.skillmux` marker, links the core skills, and leaves the entries it found
 unmanaged. It still refuses a directory that is a symlink, and it refuses a
 skill name that is already taken by an entry it does not manage.
@@ -797,7 +798,7 @@ directory.
 Every directory `sync` manages gets a versioned `.skillmux` marker. An agent
 directory's marker records `schema_version: 1`, `managed_by: "skillmux"`,
 `role: "target"`, the directory's owner (`agent-skills`, `claude-code`,
-`codex`, or `antigravity`), `vault_path`, `created_at`, and
+`codex`, `openclaw`, `grok` or `kiro`), `vault_path`, `created_at`, and
 `managed_entries`. The last field is the exact list of directory entries
 Skillmux created. Sync removes only those tracked entries, preserves unrelated
 content, and rejects a desired skill that collides with an unmanaged entry

@@ -197,12 +197,14 @@ usage:
 agents: ${SUPPORTED_AGENT_IDS.join(", ")}
 
 add/remove edit "agents" in config.toml. Each agent's skill directory is
-fixed, and agents that read the same directory share it: opencode,
-github-copilot, windsurf, goose, hermes, pi, deepseek-harness, cursor, amp,
-factory-droid, junie, roo-code and omp all use ~/.agents/skills. kiro reads
-~/.kiro/skills, which only the Kiro IDE loads. openclaw reads ~/.openclaw/skills too but is pinned into
-~/.agents/skills only, so a skill never shows up twice. grok-build reads
-~/.grok/skills. remove
+fixed, and agents that read the same directory share it: codex, opencode,
+github-copilot, windsurf, goose, hermes, pi, deepseek-harness, openclaw,
+cursor, amp, factory-droid, junie, roo-code, omp and antigravity all use
+~/.agents/skills, and a checkout's .agents/skills for project pins. codex,
+openclaw and antigravity read a directory of their own too, but are pinned into
+the shared one only, so a skill never shows up twice; sync empties what an older
+version left in ~/.codex/skills. kiro reads ~/.kiro/skills, which only the Kiro
+IDE loads. grok-build reads ~/.grok/skills. remove
 leaves files in place. rehome re-points managed links after vault_path moves.`,
 
   core: `core: pin or unpin core-tier skills

@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -463,6 +464,40 @@ export function resolveProjectPinDir(targetDir: string, path: string): string {
     );
   }
   return join(path, rel);
+}
+
+export interface RetireTargetResult {
+  dir: string;
+  /** Managed links taken out (or, in a dry run, that would be). */
+  removed: string[];
+  /** Whether the directory itself went, because nothing else was left in it. */
+  removedDir: boolean;
+}
+
+/**
+ * Empties a directory this skillmux no longer writes, such as ~/.codex/skills now that Codex
+ * reads ~/.agents/skills: it removes the links its marker lists, then the marker, then the
+ * directory if nothing is left. Anything skillmux did not create stays. Returns undefined, and
+ * touches nothing, unless the directory is a real directory whose target marker names this
+ * vault: a symlink, an unmarked directory or one synced from another vault is not ours to empty.
+ */
+export function retireTarget(dir: string, vaultPath: string, options: { dryRun?: boolean } = {}): RetireTargetResult | undefined {
+  if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return undefined;
+  const marker = readSkillmuxMarker(dir);
+  if (!marker || marker.role !== "target" || marker.vault_path !== vaultPath) return undefined;
+  // Sync only ever creates links, so a managed name that is now a real file was replaced by hand.
+  const removed = (marker.managed_entries ?? []).filter(
+    (name) => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink() === true,
+  );
+  const leftover = readdirSync(dir).filter(
+    (name) => name !== SKILLMUX_MARKER_FILENAME && name !== LEGACY_MARKER_FILENAME && !removed.includes(name),
+  );
+  if (options.dryRun) return { dir, removed, removedDir: leftover.length === 0 };
+  for (const name of removed) unlinkSync(join(dir, name));
+  rmSync(join(dir, SKILLMUX_MARKER_FILENAME), { force: true });
+  rmSync(join(dir, LEGACY_MARKER_FILENAME), { force: true });
+  if (leftover.length === 0) rmdirSync(dir);
+  return { dir, removed, removedDir: leftover.length === 0 };
 }
 
 export interface ProjectGroupInput {

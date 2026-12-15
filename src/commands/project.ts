@@ -428,6 +428,11 @@ export async function runProject(
           if (pin.skipped.length > 0) warn(`refused to sync ${pin.skipped.join(", ")}: skill directory contains a symlink`);
         }
       }
+      if (result.status === "synced") {
+        for (const old of result.retired) {
+          console.log(`${old.dir}: retired, no agent is synced here any more: -${old.removed.length}${old.removed_dir ? ", directory removed" : ""}${suffix}`);
+        }
+      }
     });
     return;
   }

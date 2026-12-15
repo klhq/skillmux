@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import packageJson from "../package.json" with { type: "json" };
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -12,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAuditRowByRequestId, insertAudit, insertFetch, openAudit } from "../src/db";
 import { hashSkillContent, readSkillOrigin } from "../src/provenance";
@@ -852,7 +853,51 @@ describe("skillmux sync CLI", () => {
     const result = await runWithAgents(["codex"], "sync");
 
     expect(result.exitCode).toBe(0);
-    expect(existsSync(join(cliHome, ".codex", "skills", "first-skill"))).toBe(true);
+    expect(existsSync(join(cliHome, ".agents", "skills", "first-skill"))).toBe(true);
+    expect(existsSync(join(cliHome, ".codex", "skills"))).toBe(false);
+
+    rmSync(manifestPath(), { force: true });
+    resetCliHome();
+  });
+
+  test("sync moves codex out of ~/.codex/skills, keeping what skillmux did not put there", async () => {
+    resetCliHome();
+    writeCoreManifest(["first-skill"]);
+    // What an older skillmux left: its links and marker in ~/.codex/skills, beside Codex's own .system.
+    expect((await runWithAgents(["claude-code"], "sync")).exitCode).toBe(0);
+    const old = join(cliHome, ".codex", "skills");
+    mkdirSync(join(old, ".system"), { recursive: true });
+    cpSync(join(cliHome, ".claude", "skills", "first-skill"), join(old, "first-skill"), { verbatimSymlinks: true });
+    const marker = JSON.parse(readFileSync(join(cliHome, ".claude", "skills", ".skillmux"), "utf8"));
+    writeFileSync(join(old, ".skillmux"), JSON.stringify({ ...marker, target: "codex" }));
+
+    const result = await runWithAgents(["codex"], "sync", "--json");
+
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).data.retired).toEqual([{ dir: old, removed: ["first-skill"], removed_dir: false }]);
+    expect(existsSync(join(cliHome, ".agents", "skills", "first-skill", "SKILL.md"))).toBe(true);
+    expect(readdirSync(old)).toEqual([".system"]);
+
+    const doctor = await runWithAgents(["codex"], "doctor", "--json");
+    expect(doctor.stdout).not.toContain("duplicate_skills");
+    expect(doctor.stdout).not.toContain("retired_dir");
+
+    rmSync(manifestPath(), { force: true });
+    resetCliHome();
+  });
+
+  test("doctor names a skill an agent would load twice and a managed directory nothing syncs", async () => {
+    resetCliHome();
+    writeCoreManifest(["first-skill"]);
+    expect((await runWithAgents(["codex"], "sync")).exitCode).toBe(0);
+    mkdirSync(join(cliHome, ".codex", "skills", "first-skill"), { recursive: true });
+
+    const doctor = await runWithAgents(["claude-code"], "doctor", "--json");
+    const twice = await runWithAgents(["codex"], "doctor", "--json");
+
+    const checks = (out: string) => JSON.parse(out).data.checks.map((check: { name: string }) => check.name);
+    expect(checks(doctor.stdout)).toContain(`unsynced_dir:${join(cliHome, ".agents", "skills")}`);
+    expect(checks(twice.stdout)).toContain("duplicate_skills:codex");
 
     rmSync(manifestPath(), { force: true });
     resetCliHome();
@@ -861,15 +906,15 @@ describe("skillmux sync CLI", () => {
   test("adopts an agent directory the agent created itself, keeping the agent's own files", async () => {
     resetCliHome();
     writeCoreManifest(["first-skill"]);
-    const codexSkills = join(cliHome, ".codex", "skills");
-    mkdirSync(join(codexSkills, ".system"), { recursive: true });
+    const shared = join(cliHome, ".agents", "skills");
+    mkdirSync(join(shared, ".system"), { recursive: true });
 
     const result = await runWithAgents(["codex"], "sync");
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("adopted existing directory");
-    expect(existsSync(join(codexSkills, "first-skill"))).toBe(true);
-    expect(existsSync(join(codexSkills, ".system"))).toBe(true);
+    expect(existsSync(join(shared, "first-skill"))).toBe(true);
+    expect(existsSync(join(shared, ".system"))).toBe(true);
 
     const doctor = await runWithAgents(["codex"], "doctor", "--json");
     expect(doctor.stdout).not.toContain("not owned by skillmux");
@@ -964,9 +1009,9 @@ describe("skillmux sync CLI", () => {
 
     expect(result.exitCode).toBe(0);
     expect(existsSync(join(repoA, ".claude", "skills", "skill-a"))).toBe(true);
-    expect(existsSync(join(repoB, ".codex", "skills", "skill-b"))).toBe(true);
+    expect(existsSync(join(repoB, ".agents", "skills", "skill-b"))).toBe(true);
     expect(existsSync(join(repoB, ".claude", "skills", "skill-b"))).toBe(false);
-    expect(existsSync(join(repoA, ".codex", "skills", "skill-a"))).toBe(false);
+    expect(existsSync(join(repoA, ".agents", "skills", "skill-a"))).toBe(false);
 
     rmSync(manifestPath(), { force: true });
     rmSync(join(vaultDir, "skill-a"), { recursive: true, force: true });
@@ -1236,6 +1281,46 @@ describe("skillmux core CLI", () => {
       expect(again.stdout).toContain(": +0 -0");
     } finally {
       rmSync(worktree, { recursive: true, force: true });
+      cleanProject(repo);
+    }
+  });
+
+  test("project sync pins antigravity into the checkout's .agents/skills, the one workspace directory Agy reads", async () => {
+    const repo = gitCheckout("https://github.com/acme/demo.git");
+    projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["antigravity"]`]);
+    try {
+      const result = await runWithAgents(["antigravity"], "project", "sync", repo, "--json");
+
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout).data.pins.map((pin: { pin_dir: string }) => pin.pin_dir)).toEqual([join(repo, ".agents", "skills")]);
+      expect(existsSync(join(repo, ".agents", "skills", "first-skill", "SKILL.md"))).toBe(true);
+      expect(existsSync(join(repo, ".gemini"))).toBe(false);
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project sync moves a checkout's codex pins from .codex/skills to .agents/skills", async () => {
+    const repo = gitCheckout("https://github.com/acme/demo.git");
+    projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["claude-code", "codex"]`]);
+    try {
+      // What an older skillmux left: the same pins under .codex/skills, plus a file of the repo's own.
+      expect((await runWithAgents(["claude-code"], "project", "sync", repo)).exitCode).toBe(0);
+      const old = join(repo, ".codex", "skills");
+      mkdirSync(old, { recursive: true });
+      cpSync(join(repo, ".claude", "skills", "first-skill"), join(old, "first-skill"), { verbatimSymlinks: true });
+      const marker = JSON.parse(readFileSync(join(repo, ".claude", "skills", ".skillmux"), "utf8"));
+      writeFileSync(join(old, ".skillmux"), JSON.stringify({ ...marker, target: "codex" }));
+      writeFileSync(join(old, "NOTES.md"), "ours\n");
+
+      const result = await runWithAgents(["claude-code", "codex"], "project", "sync", repo, "--json");
+
+      expect(result.exitCode).toBe(0);
+      const data = JSON.parse(result.stdout).data;
+      expect(data.pins.map((pin: { pin_dir: string }) => pin.pin_dir)).toEqual([join(repo, ".claude", "skills"), join(repo, ".agents", "skills")]);
+      expect(data.retired).toEqual([{ dir: old, removed: ["first-skill"], removed_dir: false }]);
+      expect(readdirSync(old)).toEqual(["NOTES.md"]);
+    } finally {
       cleanProject(repo);
     }
   });
@@ -1719,7 +1804,7 @@ describe("skillmux agent CLI", () => {
     expect(written).toContain("# machine config — hand-written, keep this comment");
     expect(written).toContain(`agents = ["claude-code", "codex"]`);
     expect(existsSync(join(cliHome, ".claude", "skills", "first-skill"))).toBe(true);
-    expect(existsSync(join(cliHome, ".codex", "skills", "first-skill"))).toBe(true);
+    expect(existsSync(join(cliHome, ".agents", "skills", "first-skill"))).toBe(true);
     expect(readFileSync(manifestPath(), "utf8")).toBe(manifest);
 
     const again = await runCliEnv(["agent", "add", "codex", "--yes"], { SKILLMUX_CONFIG: config });
@@ -1773,9 +1858,9 @@ describe("skillmux agent CLI", () => {
     const result = await runCliEnv(["agent", "remove", "codex", "--yes", "--json"], { SKILLMUX_CONFIG: config });
 
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout).data.released_dirs).toEqual([join(cliHome, ".codex", "skills")]);
+    expect(JSON.parse(result.stdout).data.released_dirs).toEqual([join(cliHome, ".agents", "skills")]);
     expect(readFileSync(config, "utf8")).toContain(`agents = ["claude-code"]`);
-    expect(existsSync(join(cliHome, ".codex", "skills", "first-skill"))).toBe(true);
+    expect(existsSync(join(cliHome, ".agents", "skills", "first-skill"))).toBe(true);
 
     const missing = await runCliEnv(["agent", "remove", "codex", "--yes"], { SKILLMUX_CONFIG: config });
     expect(missing.exitCode).not.toBe(0);
@@ -2081,7 +2166,8 @@ describe("skillmux init CLI", () => {
     rmSync(clientConfig, { force: true });
   });
 
-  test("init --agent codex resolves its directory through CODEX_HOME", async () => {
+  test("init --agent codex adopts the shared ~/.agents/skills, not $CODEX_HOME/skills", async () => {
+    resetCliHome();
     const codexHome = join(tmp, "custom-codex-home");
     const clientVault = join(tmp, "codex-client-vault");
     const clientConfig = join(tmp, "codex-client-config.toml");
@@ -2103,7 +2189,8 @@ describe("skillmux init CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(readFileSync(join(clientVault, "skillmux.toml"), "utf8")).not.toContain("[targets");
     expect(readFileSync(clientConfig, "utf8")).toContain(`agents = ["codex"]`);
-    expect(existsSync(join(codexHome, "skills", ".skillmux"))).toBe(true);
+    expect(existsSync(join(cliHome, ".agents", "skills", ".skillmux"))).toBe(true);
+    expect(existsSync(join(codexHome, "skills"))).toBe(false);
 
     rmSync(codexHome, { recursive: true, force: true });
     rmSync(clientVault, { recursive: true, force: true });
@@ -4795,7 +4882,7 @@ describe("CLI output envelopes for project, agent, and local-vault", () => {
       schema_version: 1,
       ok: true,
       target: "local",
-      data: { agents: ["claude-code", "codex"], new_dirs: [join(cliHome, ".codex", "skills")] },
+      data: { agents: ["claude-code", "codex"], new_dirs: [join(cliHome, ".agents", "skills")] },
       error: null,
     });
 
