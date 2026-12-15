@@ -10,3 +10,6 @@ dist/
 # Internal planning docs — never published
 .agents/
 docs/sdd/
+
+# Scratch directories the CLI e2e tests create in the repo root
+.tmp-test-*/
