@@ -761,7 +761,7 @@ describe("skillmux CLI usage", () => {
     const result = await runCli("project", "add", "somegroup");
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain(
-      "usage: skillmux project <init|list|show|add-path|remove-path|add-remote|remove-remote|pin|unpin|attach|detach>",
+      "usage: skillmux project <init|sync|list|show|add-path|remove-path|add-remote|remove-remote|pin|unpin|attach|detach>",
     );
     expect(result.stderr).not.toContain("project init [path]");
   });
@@ -1177,6 +1177,85 @@ describe("skillmux core CLI", () => {
       expect(result.stderr).toContain("the manifest was saved, but sync failed");
       expect(readFileSync(join(vaultDir, "skillmux.toml"), "utf-8")).toContain("second-skill");
     } finally {
+      cleanProject(repo);
+    }
+  });
+
+  /** A git checkout with one commit and, when given, an origin remote. */
+  function gitCheckout(origin?: string): string {
+    const repo = mkdtempSync(join(tmpdir(), "skillmux-cli-project-sync-"));
+    const run = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, env: GIT_ENV });
+    run(["init", "-q"]);
+    if (origin) run(["remote", "add", "origin", origin]);
+    writeFileSync(join(repo, "README.md"), "demo\n");
+    run(["add", "."]);
+    run(["commit", "-q", "-m", "init"]);
+    return repo;
+  }
+
+  function projectManifest(group: string[]): void {
+    resetCliHome();
+    writeFileSync(join(vaultDir, "skillmux.toml"), [`[core]`, `skills = []`, ``, ...group].join("\n"));
+  }
+
+  test("project sync pins a checkout its group names by remote, with no project_roots", async () => {
+    const repo = gitCheckout("https://github.com/acme/demo.git");
+    projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["claude-code"]`]);
+    try {
+      const result = await runWithAgents(["claude-code"], "project", "sync", repo, "--json");
+
+      expect(result.exitCode).toBe(0);
+      const data = JSON.parse(result.stdout).data;
+      expect(data.status).toBe("synced");
+      expect(data.groups).toEqual(["demo"]);
+      expect(data.pins[0].pin_dir).toBe(join(repo, ".claude", "skills"));
+      expect(["excluded", "ignored"]).toContain(data.pins[0].git_ignore);
+      expect(existsSync(join(repo, ".claude", "skills", "first-skill", "SKILL.md"))).toBe(true);
+    } finally {
+      cleanProject(repo);
+    }
+  });
+
+  test("project sync pins a new worktree of a checkout its group names by path", async () => {
+    const repo = gitCheckout();
+    const worktree = `${repo}-wt`;
+    Bun.spawnSync(["git", "worktree", "add", "-q", "-b", "feature", worktree], { cwd: repo, env: GIT_ENV });
+    mkdirSync(join(worktree, "sub"));
+    projectManifest([`[project.demo]`, `paths = ["${repo}"]`, `skills = ["first-skill"]`, `agents = ["claude-code"]`]);
+    try {
+      // A directory inside the worktree stands for the worktree itself.
+      const result = await runWithAgents(["claude-code"], "project", "sync", join(worktree, "sub"));
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(`demo -> ${join(worktree, ".claude", "skills")}: +1 -0`);
+      expect(existsSync(join(worktree, ".claude", "skills", "first-skill", "SKILL.md"))).toBe(true);
+      // Only the named checkout is touched, not the main one the group lists.
+      expect(existsSync(join(repo, ".claude", "skills"))).toBe(false);
+
+      const again = await runWithAgents(["claude-code"], "project", "sync", worktree);
+      expect(again.stdout).toContain(": +0 -0");
+    } finally {
+      rmSync(worktree, { recursive: true, force: true });
+      cleanProject(repo);
+    }
+  });
+
+  test("project sync leaves a checkout no group owns, and a directory outside git, alone", async () => {
+    const repo = gitCheckout("https://github.com/acme/other.git");
+    const plain = mkdtempSync(join(tmpdir(), "skillmux-cli-project-sync-plain-"));
+    projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["claude-code"]`]);
+    try {
+      const unowned = await runWithAgents(["claude-code"], "project", "sync", repo, "--json");
+      expect(unowned.exitCode).toBe(0);
+      expect(JSON.parse(unowned.stdout).data.status).toBe("no_match");
+      expect(existsSync(join(repo, ".claude"))).toBe(false);
+
+      const outside = await runWithAgents(["claude-code"], "project", "sync", plain, "--json");
+      expect(outside.exitCode).toBe(0);
+      expect(JSON.parse(outside.stdout).data.status).toBe("not_git");
+      expect(existsSync(join(plain, ".claude"))).toBe(false);
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
       cleanProject(repo);
     }
   });

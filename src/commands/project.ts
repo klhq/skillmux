@@ -1,8 +1,8 @@
 import { unknownOptionError, usageError } from "../arg-errors";
 import { existsSync, lstatSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import { normalizeProjectLabel } from "../project-label";
-import { expandHome } from "../config";
+import { expandHome, loadConfig } from "../config";
 import { isAgentId, planAgentSurfaces, SUPPORTED_AGENT_IDS, type AgentId } from "../init-agents";
 import {
   applyInstructionPlan,
@@ -34,7 +34,8 @@ import {
   promptText,
   shouldUseWizard,
 } from "../prompts";
-import { dryRunTag, emitSuccess, isInteractive, unknownSubcommandError } from "../output";
+import { dryRunTag, emitSuccess, isInteractive, unknownSubcommandError, warn } from "../output";
+import { syncProjectDirectory } from "../project-sync";
 import { confirmAction, confirmIfNeeded, loadManifestContext } from "./shared";
 import { syncAfterPin, unapprovedPinDirs } from "./sync";
 import { isGlobalFlag } from "../global-flags";
@@ -399,9 +400,41 @@ export async function runProject(
     );
     return;
   }
+  if (subCommand === "sync") {
+    let target: string | undefined;
+    for (const arg of args) {
+      if (arg === "--dry-run" || arg === "--json") continue;
+      if (arg.startsWith("-")) throw unknownOptionError("project sync", arg);
+      if (target !== undefined) {
+        throw usageError(`unexpected argument: ${arg}`, "usage: skillmux project sync [path] [--dry-run]");
+      }
+      target = arg;
+    }
+    const start = target === undefined ? process.cwd() : resolve(expandHome(target));
+    if (!existsSync(start) || !lstatSync(start).isDirectory()) throw new Error(`not a directory: ${start}`);
+    // A path inside a checkout means that checkout, as it does with no path at all.
+    const path = resolveProjectDirectory(undefined, { cwd: start });
+    const result = await syncProjectDirectory(path, { config: await loadConfig(), dryRun: options.dryRun });
+    emitSuccess({ isJson: options.isJson }, result, () => {
+      const suffix = options.dryRun ? ` ${dryRunTag()}` : "";
+      if (result.status === "not_git") console.log(`${path}: not a git checkout, nothing to sync`);
+      else if (result.status === "no_manifest") console.log("no skillmux.toml found at vault root, nothing to sync");
+      else if (result.status === "no_match") console.log(`${path}: no project group owns this checkout`);
+      else if (result.pins.length === 0) {
+        console.log(`${path}: ${result.groups.join(", ")} feeds no agent this machine syncs`);
+      } else {
+        for (const pin of result.pins) {
+          console.log(`${pin.groups.join(", ")} -> ${pin.pin_dir}: +${pin.added.length} -${pin.removed.length}${suffix}`);
+          if (pin.skipped.length > 0) warn(`refused to sync ${pin.skipped.join(", ")}: skill directory contains a symlink`);
+        }
+      }
+    });
+    return;
+  }
   if (subCommand !== "init")
     throw unknownSubcommandError("project", subCommand, [
       "init",
+      "sync",
       "list",
       "show",
       "add-path",

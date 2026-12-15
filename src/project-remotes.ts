@@ -1,7 +1,7 @@
 // Reads here are synchronous on purpose: loadManifest, which resolves remotes, is synchronous, and
 // sync, doctor and agent rehome all rely on that. Bun.file has no synchronous text read.
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homeDirectory } from "./config";
 
 /**
@@ -121,6 +121,15 @@ function gitConfigPath(dir: string): string | null {
   const gitDir = isAbsolute(pointer[1]!) ? pointer[1]! : resolve(dir, pointer[1]!);
   const commonDir = readText(join(gitDir, "commondir"))?.trim();
   return join(commonDir ? resolve(gitDir, commonDir) : gitDir, "config");
+}
+
+/**
+ * The git directory a checkout shares with its linked worktrees, or null outside a checkout. A
+ * main checkout and every worktree added from it give the same directory.
+ */
+export function gitCommonDir(dir: string): string | null {
+  const configPath = gitConfigPath(dir);
+  return configPath === null ? null : dirname(configPath);
 }
 
 /** Whether a directory is the top of a git checkout. */
