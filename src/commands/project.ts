@@ -37,7 +37,7 @@ import {
 import { dryRunTag, emitSuccess, isInteractive, unknownSubcommandError, warn } from "../output";
 import { syncProjectDirectory } from "../project-sync";
 import { confirmAction, confirmIfNeeded, loadManifestContext } from "./shared";
-import { syncAfterPin, unapprovedPinDirs } from "./sync";
+import { modifiedPinsWarning, pinCounts, syncAfterPin, unapprovedPinDirs } from "./sync";
 import { isGlobalFlag } from "../global-flags";
 const PROJECT_INIT_USAGE =
   "usage: skillmux project init [path] [--name <group>] [--skill <id>...] [--agent <id>...] [--register-mcp] [--yes] [--no-sync]";
@@ -424,8 +424,9 @@ export async function runProject(
         console.log(`${path}: ${result.groups.join(", ")} feeds no agent this machine syncs`);
       } else {
         for (const pin of result.pins) {
-          console.log(`${pin.groups.join(", ")} -> ${pin.pin_dir}: +${pin.added.length} -${pin.removed.length}${suffix}`);
+          console.log(`${pin.groups.join(", ")} -> ${pin.pin_dir}: ${pinCounts(pin)}${suffix}`);
           if (pin.skipped.length > 0) warn(`refused to sync ${pin.skipped.join(", ")}: skill directory contains a symlink`);
+          if (pin.modified.length > 0) warn(modifiedPinsWarning(pin.pin_dir, pin.modified));
         }
       }
       if (result.status === "synced") {

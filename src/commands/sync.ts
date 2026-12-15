@@ -107,6 +107,10 @@ interface SyncDirSummary {
     added: string[];
     removed: string[];
     skipped: string[];
+    /** Copies replaced with the vault's current version. */
+    updated: string[];
+    /** Copies edited in place, left as they are. */
+    modified: string[];
   }[];
 }
 
@@ -201,6 +205,16 @@ export function unapprovedPinDirs(result: ExecuteSyncResult, group: string): str
 
 export const NO_AGENTS_NOTE =
   'no agents configured in config.toml, so there is nothing to sync (set agents = [...] or run "skillmux agent add <agent> --yes")';
+
+/** "+added -removed", then "~updated" when a copy was replaced. */
+export function pinCounts(result: { added: string[]; removed: string[]; updated?: string[] }): string {
+  const updated = result.updated?.length ? ` ~${result.updated.length}` : "";
+  return `+${result.added.length} -${result.removed.length}${updated}`;
+}
+
+export function modifiedPinsWarning(pinDir: string, names: string[]): string {
+  return `${pinDir}: left ${names.join(", ")} as is, edited since skillmux copied it; delete it to get the vault's version back`;
+}
 
 function label(dir: string, agents: readonly string[]): string {
   return `${dir} (${agents.join(", ")})`;
@@ -347,6 +361,8 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
           added: projectResult.added,
           removed: projectResult.removed,
           skipped: projectResult.skipped,
+          updated: projectResult.updated ?? [],
+          modified: projectResult.modified ?? [],
         })),
         ...unapproved.map(({ groups, pinDir }) => ({
           group: groups[0]!,
@@ -356,11 +372,13 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
           added: [],
           removed: [],
           skipped: [],
+          updated: [],
+          modified: [],
         })),
       ];
       for (const projectResult of projectResults) {
         log(
-          `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: +${projectResult.added.length} -${projectResult.removed.length}${suffix}`,
+          `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: ${pinCounts(projectResult)}${suffix}`,
         );
         // Several groups can feed one directory, so say which one asked for each link.
         if (projectResult.groups.length > 1) {
@@ -373,6 +391,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
             `refused to sync ${projectResult.skipped.join(", ")} — skill directory contains a symlink`,
           );
         }
+        if (projectResult.modified?.length) warnLine(modifiedPinsWarning(projectResult.pinDir, projectResult.modified));
       }
     }
     summaries.push(summary);

@@ -144,8 +144,8 @@ there. Antigravity reads nothing else in a checkout.
 
 A directory an older Skillmux wrote and this one no longer does, such as
 `~/.codex/skills` or a checkout's `.codex/skills`, is retired: `sync` and
-`project sync` remove the links they put there, and the directory too once it is
-empty. `doctor` reports a retired directory that still holds them, a skill an
+`project sync` remove the links and unedited copies they put there, and the
+directory too once it is empty. `doctor` reports a retired directory that still holds them, a skill an
 agent would load twice, and a managed directory no configured agent is synced
 to, which would otherwise keep serving old skills without a word. The shared vault manifest describes
 skills and projects and holds no hostnames or directory paths.
@@ -154,6 +154,7 @@ skills and projects and holds no hostnames or directory paths.
 
 Each managed agent directory contains a `.skillmux` marker. The marker records
 the directory's owner, vault, schema version, and entries created by Skillmux.
+A project pin directory's marker also records a hash of each copy.
 
 Sync removes only recorded entries. It refuses to adopt an unmarked directory,
 overwrite unmanaged collisions, or treat a local overlay marker as an agent
@@ -178,6 +179,15 @@ directory's path relative to your home directory, for example
 from several machines. Sync skips paths that do not exist on the current
 machine, and pins the group only into directories that this machine's own
 agents read.
+
+Pins are copies of the vault's skills, while agent directories under your home
+hold links into the vault. Antigravity does not load a skill in a checkout that
+links outside that checkout, and a copy also works in a container that mounts
+the checkout without the vault. A copy does not follow the vault on its own:
+`sync` or `project sync` replaces it when the vault's skill changes, and
+`doctor` reports a pin that has fallen behind. The marker records a hash of
+each copy, so a copy someone edited in the checkout is reported and left as it
+is, pinned or not. Delete it to get the vault's version back.
 
 A remote such as `github.com/acme/billing` names the repository rather than a
 directory. Each machine lists the directories it clones into as

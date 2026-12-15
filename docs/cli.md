@@ -438,6 +438,11 @@ needed. When the directory is outside git, or no group owns it, the command
 changes nothing and exits 0, which lets a hook run it on every new checkout.
 The JSON `status` is `synced`, `no_match`, `not_git` or `no_manifest`.
 
+Pins are copies. Each pin directory's line counts copies added (`+`), removed
+(`-`) and replaced because the vault's skill changed (`~`). A copy edited in the
+checkout is left as it is, with a warning, and appears under `modified` in the
+JSON output.
+
 A Claude Code `SessionStart` hook can call it for the session's directory:
 
 ```sh

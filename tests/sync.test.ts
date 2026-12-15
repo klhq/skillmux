@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,13 +16,16 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { loadManifest, resolveSyncSurfaces } from "../src/manifest";
 import { join } from "node:path";
+import { hashSkillContent } from "../src/provenance";
 import {
   adoptTarget,
+  applyTargetMarkerRehome,
   installPostMergeHook,
   planTargetMarkerRehome,
   readSkillmuxMarker,
   resolveProjectPinDir,
   restoreMonolith,
+  retireTarget,
   syncProjectTargets,
   planSyncDrift,
   syncTarget,
@@ -509,7 +513,7 @@ describe("resolveProjectPinDir", () => {
 describe("syncProjectTargets", () => {
   test("materializes a pin dir per path in each project group, skipping paths that don't exist locally", () => {
     const vaultPath = tmpDir("skillmux-sync-vault-");
-    mkdirSync(join(vaultPath, "terraform-plans"));
+    writeSkillAt(vaultPath, "terraform-plans");
     const targetDir = join(homedir(), ".claude", "skills");
 
     const existingPath = tmpDir("skillmux-sync-path-");
@@ -533,10 +537,15 @@ describe("syncProjectTargets", () => {
         added: ["terraform-plans"],
         removed: [],
         skipped: [],
+        updated: [],
+        modified: [],
       },
     ]);
-    expect(readlinkSync(join(existingPath, ".claude", "skills", "terraform-plans"))).toBe(
-      join(vaultPath, "terraform-plans"),
+    // A copy, not a link: an agent that refuses links leaving the checkout still loads it.
+    const pinned = join(existingPath, ".claude", "skills", "terraform-plans");
+    expect(lstatSync(pinned).isDirectory()).toBe(true);
+    expect(readFileSync(join(pinned, "SKILL.md"), "utf-8")).toBe(
+      readFileSync(join(vaultPath, "terraform-plans", "SKILL.md"), "utf-8"),
     );
 
     rmSync(vaultPath, { recursive: true, force: true });
@@ -545,7 +554,7 @@ describe("syncProjectTargets", () => {
 
   test("syncs a ~ path once loadManifest has resolved it against this machine's home", () => {
     const vaultPath = tmpDir("skillmux-sync-vault-");
-    mkdirSync(join(vaultPath, "go-practice"));
+    writeSkillAt(vaultPath, "go-practice");
     const home = tmpDir("skillmux-sync-home-");
     const repo = join(home, "code", "repo1");
     mkdirSync(repo, { recursive: true });
@@ -568,7 +577,7 @@ describe("syncProjectTargets", () => {
       expect(results.map(({ path, pinDir }) => ({ path, pinDir }))).toEqual([
         { path: repo, pinDir: join(repo, ".claude", "skills") },
       ]);
-      expect(readlinkSync(join(repo, ".claude", "skills", "go-practice"))).toBe(join(vaultPath, "go-practice"));
+      expect(existsSync(join(repo, ".claude", "skills", "go-practice", "SKILL.md"))).toBe(true);
     } finally {
       process.env.HOME = originalHome;
       rmSync(vaultPath, { recursive: true, force: true });
@@ -580,7 +589,7 @@ describe("syncProjectTargets", () => {
 describe("syncProjectTargets with a path in several groups", () => {
   function setup() {
     const vaultPath = tmpDir("skillmux-sync-vault-");
-    for (const id of ["go-practice", "rust-practice", "repo-ops"]) mkdirSync(join(vaultPath, id));
+    for (const id of ["go-practice", "rust-practice", "repo-ops"]) writeSkillAt(vaultPath, id);
     const home = tmpDir("skillmux-sync-home-");
     const repo = join(home, "repo");
     mkdirSync(repo, { recursive: true });
@@ -683,7 +692,7 @@ describe("syncProjectTargets with a path in several groups", () => {
   test("a skill id that names an Object.prototype member is an ordinary key", () => {
     const { vaultPath, home, repo, targetDir } = setup();
     try {
-      mkdirSync(join(vaultPath, "constructor"));
+      writeSkillAt(vaultPath, "constructor");
       const [result] = withHome(home, () =>
         syncProjectTargets({
           vaultPath,
@@ -1019,5 +1028,255 @@ describe("planSyncDrift", () => {
     expect(report.drifted[0]!.added).toEqual(["langgraph-cli"]);
 
     rmSync(join(homedir(), ".skillmux-drift-test"), { recursive: true, force: true });
+  });
+});
+
+describe("project pins are copies", () => {
+  function setup() {
+    const vaultPath = tmpDir("skillmux-copy-vault-");
+    writeSkillAt(vaultPath, "go-practice");
+    mkdirSync(join(vaultPath, "go-practice", "scripts"));
+    writeFileSync(join(vaultPath, "go-practice", "scripts", "run.sh"), "#!/bin/sh\necho hi\n", { mode: 0o755 });
+    writeSkillAt(vaultPath, "repo-ops");
+    const home = tmpDir("skillmux-copy-home-");
+    const repo = join(home, "repo");
+    mkdirSync(repo, { recursive: true });
+    const targetDir = join(home, ".agents", "skills");
+    const pinDir = join(repo, ".agents", "skills");
+    const sync = (skills: string[], options: { dryRun?: boolean } = {}) => {
+      const originalHome = process.env.HOME;
+      process.env.HOME = home;
+      try {
+        return syncProjectTargets(
+          { vaultPath, targetDir, targetName: "agent-skills", projectGroups: { demo: { paths: [repo], skills } } },
+          options,
+        )[0]!;
+      } finally {
+        process.env.HOME = originalHome;
+      }
+    };
+    const cleanup = () => {
+      rmSync(vaultPath, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    };
+    return { vaultPath, home, repo, pinDir, sync, cleanup };
+  }
+
+  test("copies SKILL.md and supporting files, keeps the mode, and records each copy's hash", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      expect(sync(["go-practice"]).added).toEqual(["go-practice"]);
+      const copy = join(pinDir, "go-practice");
+      expect(lstatSync(copy).isSymbolicLink()).toBe(false);
+      expect(readFileSync(join(copy, "scripts", "run.sh"), "utf-8")).toBe("#!/bin/sh\necho hi\n");
+      expect(statSync(join(copy, "scripts", "run.sh")).mode & 0o777).toBe(0o755);
+      const marker = readSkillmuxMarker(pinDir)!;
+      expect(marker.schema_version).toBe(2);
+      expect(marker.mode).toBe("copy");
+      expect(marker.managed_entries).toEqual(["go-practice"]);
+      expect(marker.entry_hashes!["go-practice"]).toBe(hashSkillContent(join(vaultPath, "go-practice")));
+      // Nothing changed, so a second sync does nothing.
+      const again = sync(["go-practice"]);
+      expect([again.added, again.removed, again.updated, again.modified, again.skipped]).toEqual([[], [], [], [], []]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("replaces a copy when the vault's skill changes", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice"]);
+      writeFileSync(join(vaultPath, "go-practice", "SKILL.md"), "---\nname: go-practice\n---\n\nnew body\n");
+      expect(sync(["go-practice"], { dryRun: true }).updated).toEqual(["go-practice"]);
+      expect(readFileSync(join(pinDir, "go-practice", "SKILL.md"), "utf-8")).toContain("\nbody\n");
+
+      expect(sync(["go-practice"]).updated).toEqual(["go-practice"]);
+      expect(readFileSync(join(pinDir, "go-practice", "SKILL.md"), "utf-8")).toContain("new body");
+      expect(readSkillmuxMarker(pinDir)!.entry_hashes!["go-practice"]).toBe(hashSkillContent(join(vaultPath, "go-practice")));
+      expect(readdirSync(pinDir).sort()).toEqual([".skillmux", "go-practice"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("leaves a copy edited in place alone, pinned or not, and reports it", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice"]);
+      const skillMd = join(pinDir, "go-practice", "SKILL.md");
+      writeFileSync(skillMd, "---\nname: go-practice\n---\n\nmy local tweak\n");
+      writeFileSync(join(vaultPath, "go-practice", "SKILL.md"), "---\nname: go-practice\n---\n\nnew body\n");
+
+      const pinned = sync(["go-practice"]);
+      expect(pinned.modified).toEqual(["go-practice"]);
+      expect(pinned.updated).toEqual([]);
+      expect(readFileSync(skillMd, "utf-8")).toContain("my local tweak");
+
+      const unpinned = sync([]);
+      expect(unpinned.removed).toEqual([]);
+      expect(unpinned.modified).toEqual(["go-practice"]);
+      expect(readFileSync(skillMd, "utf-8")).toContain("my local tweak");
+      expect(readSkillmuxMarker(pinDir)!.managed_entries).toEqual(["go-practice"]);
+
+      // Deleting the edited copy hands the name back to sync.
+      rmSync(join(pinDir, "go-practice"), { recursive: true });
+      expect(sync(["go-practice"]).added).toEqual(["go-practice"]);
+      expect(readFileSync(skillMd, "utf-8")).toContain("new body");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("removes an unedited copy that is no longer pinned", () => {
+    const { pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice", "repo-ops"]);
+      expect(sync(["go-practice"]).removed).toEqual(["repo-ops"]);
+      expect(existsSync(join(pinDir, "repo-ops"))).toBe(false);
+      expect(readSkillmuxMarker(pinDir)!.managed_entries).toEqual(["go-practice"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("turns the links an older skillmux pinned into copies, without touching the vault", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      mkdirSync(pinDir, { recursive: true });
+      symlinkSync(join(vaultPath, "go-practice"), join(pinDir, "go-practice"));
+      symlinkSync(join(vaultPath, "repo-ops"), join(pinDir, "repo-ops"));
+      writeFileSync(
+        join(pinDir, ".skillmux"),
+        JSON.stringify({
+          schema_version: 1,
+          managed_by: "skillmux",
+          role: "target",
+          target: "agent-skills",
+          vault_path: vaultPath,
+          managed_entries: ["go-practice", "repo-ops"],
+          created_at: "2026-01-01T00:00:00.000Z",
+        }),
+      );
+
+      const result = sync(["go-practice"]);
+      expect(result.updated).toEqual(["go-practice"]);
+      expect(result.removed).toEqual(["repo-ops"]);
+      expect(lstatSync(join(pinDir, "go-practice")).isSymbolicLink()).toBe(false);
+      expect(existsSync(join(pinDir, "repo-ops"))).toBe(false);
+      // Removing the old links must not reach through them into the vault.
+      expect(existsSync(join(vaultPath, "go-practice", "SKILL.md"))).toBe(true);
+      expect(existsSync(join(vaultPath, "repo-ops", "SKILL.md"))).toBe(true);
+      const marker = readSkillmuxMarker(pinDir)!;
+      expect(marker.schema_version).toBe(2);
+      expect(marker.created_at).toBe("2026-01-01T00:00:00.000Z");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("clears a staging directory a dead sync left behind", () => {
+    const { pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice"]);
+      mkdirSync(join(pinDir, ".skillmux-staging-go-practice.999"));
+      sync(["go-practice"]);
+      expect(readdirSync(pinDir).sort()).toEqual([".skillmux", "go-practice"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("refuses to copy a skill that holds a link, and keeps the copy it has", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice"]);
+      writeFileSync(join(vaultPath, "go-practice", "SKILL.md"), "---\nname: go-practice\n---\n\nnew body\n");
+      symlinkSync("/etc/hostname", join(vaultPath, "go-practice", "leak"));
+      const result = sync(["go-practice"]);
+      expect(result.skipped).toEqual(["go-practice"]);
+      expect(result.updated).toEqual([]);
+      expect(readFileSync(join(pinDir, "go-practice", "SKILL.md"), "utf-8")).toContain("\nbody\n");
+      expect(existsSync(join(pinDir, "go-practice", "leak"))).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("a link directory refuses a copy marker, and a copy marker must hash every entry", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice"]);
+      expect(() =>
+        syncTarget({ vaultPath, targetDir: pinDir, targetName: "agent-skills", coreSkillIds: ["go-practice"] }),
+      ).toThrow("holds copies of skills");
+      const marker = JSON.parse(readFileSync(join(pinDir, ".skillmux"), "utf-8"));
+      writeFileSync(join(pinDir, ".skillmux"), JSON.stringify({ ...marker, entry_hashes: {} }));
+      expect(() => readSkillmuxMarker(pinDir)).toThrow("entry_hashes");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("retiring a copy directory removes unedited copies and keeps edited ones", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    try {
+      sync(["go-practice", "repo-ops"]);
+      writeFileSync(join(pinDir, "repo-ops", "SKILL.md"), "edited\n");
+      expect(retireTarget(pinDir, vaultPath)).toEqual({ dir: pinDir, removed: ["go-practice"], removedDir: false });
+      expect(readdirSync(pinDir)).toEqual(["repo-ops"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("the drift planner reports stale and edited copies", () => {
+    const { vaultPath, home, repo, sync, cleanup } = setup();
+    try {
+      sync(["go-practice", "repo-ops"]);
+      writeFileSync(join(vaultPath, "go-practice", "SKILL.md"), "---\nname: go-practice\n---\n\nnew body\n");
+      writeFileSync(join(repo, ".agents", "skills", "repo-ops", "SKILL.md"), "edited\n");
+      const originalHome = process.env.HOME;
+      process.env.HOME = home;
+      try {
+        const report = planSyncDrift({
+          vaultPath,
+          coreSkillIds: [],
+          targets: [{
+            name: "agent-skills",
+            dir: join(home, ".agents", "skills"),
+            projectGroups: { demo: { paths: [repo], skills: ["go-practice", "repo-ops"] } },
+          }],
+        });
+        expect(report.drifted.find((entry) => entry.groups)!.updated).toEqual(["go-practice"]);
+        expect(report.modified).toEqual([
+          { target: "agent-skills", targetDir: join(repo, ".agents", "skills"), names: ["repo-ops"] },
+        ]);
+      } finally {
+        process.env.HOME = originalHome;
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("moving the vault rewrites a copy directory's marker and keeps its hashes", () => {
+    const { vaultPath, pinDir, sync, cleanup } = setup();
+    const moved = `${vaultPath}-moved`;
+    try {
+      sync(["go-practice"]);
+      const before = readSkillmuxMarker(pinDir)!;
+      renameSync(vaultPath, moved);
+      const plan = planTargetMarkerRehome(pinDir, "agent-skills", moved);
+      expect(plan.links).toEqual([]);
+      applyTargetMarkerRehome([plan], moved);
+      const after = readSkillmuxMarker(pinDir)!;
+      expect(after.vault_path).toBe(moved);
+      expect(after.entry_hashes).toEqual(before.entry_hashes);
+      expect(after.schema_version).toBe(2);
+    } finally {
+      rmSync(moved, { recursive: true, force: true });
+      cleanup();
+    }
   });
 });

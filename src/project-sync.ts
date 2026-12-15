@@ -18,6 +18,10 @@ export interface ProjectDirSyncEntry {
   added: string[];
   removed: string[];
   skipped: string[];
+  /** Copies replaced with the vault's current version. */
+  updated: string[];
+  /** Copies edited in place, left as they are. */
+  modified: string[];
 }
 
 export type ProjectDirSyncResult =
@@ -115,6 +119,8 @@ export async function syncProjectDirectory(
         added: result.added,
         removed: result.removed,
         skipped: result.skipped,
+        updated: result.updated ?? [],
+        modified: result.modified ?? [],
       });
     }
   }

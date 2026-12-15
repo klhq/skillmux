@@ -133,7 +133,7 @@ describe("a project path that belongs to several groups", () => {
       groups: ["go", "rust"],
       sources: { "go-practice": ["go"], "rust-practice": ["rust"] },
     });
-    for (const id of skills) expect(lstatSync(join(m.repo, ".claude", "skills", id)).isSymbolicLink()).toBe(true);
+    for (const id of skills) expect(lstatSync(join(m.repo, ".claude", "skills", id)).isDirectory()).toBe(true);
 
     const second = await m.run(["sync", "--yes", "--json"]);
     const again = JSON.parse(second.stdout).data.dirs.flatMap((d: { projects?: unknown[] }) => d.projects ?? []);
