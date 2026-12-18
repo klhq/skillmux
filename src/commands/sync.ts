@@ -1,5 +1,5 @@
 import { unknownOptionError } from "../arg-errors";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { relative } from "node:path";
 import { expandHome, loadConfig } from "../config";
 import {
@@ -67,21 +67,30 @@ function parseSyncArgs(args: string[]): {
  * next pull. Agent directories need no such gate: they are derived from
  * `agents` in this machine's own config.toml, which the vault cannot touch.
  */
-async function confirmNewProjectDir(
+async function confirmProjectDir(
   label: string,
   dir: string,
+  kind: "create" | "adopt",
   yes: boolean,
   interactive: boolean,
   log: (line: string) => void,
 ): Promise<boolean> {
   if (yes) return true;
   if (!interactive) {
-    log(
-      `${label}: skipped — ${dir} does not exist yet; creating it requires approval. Re-run "skillmux sync --yes", or run "skillmux sync" interactively, once you've confirmed this project path is expected.`,
-    );
+    if (kind === "adopt") {
+      log(
+        `${label}: skipped — ${dir} already exists and is not owned by skillmux; adopting it requires approval. Re-run "skillmux sync --yes", or run "skillmux sync" interactively, once you've confirmed this project path is expected.`,
+      );
+    } else {
+      log(
+        `${label}: skipped — ${dir} does not exist yet; creating it requires approval. Re-run "skillmux sync --yes", or run "skillmux sync" interactively, once you've confirmed this project path is expected.`,
+      );
+    }
     return false;
   }
-  return confirmAction(`${label}: create new project skill directory ${dir}?`);
+  return kind === "adopt"
+    ? confirmAction(`${label}: adopt existing project skill directory ${dir}? (existing entries stay unmanaged)`)
+    : confirmAction(`${label}: create new project skill directory ${dir}?`);
 }
 
 interface SyncDirSummary {
@@ -102,6 +111,7 @@ interface SyncDirSummary {
     sources?: Record<string, string[]>;
     pin_dir: string;
     status: "synced" | "skipped_not_approved";
+    adopted?: boolean;
     /** Whether git ignores the pin directory; absent when the group was not approved. */
     git_ignore?: PinIgnoreStatus;
     added: string[];
@@ -321,11 +331,24 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       }
       const approvedDirs = new Set<string>();
       for (const [pinDir, groups] of dirGroups) {
-        if (dryRun || existsSync(pinDir) || migrating.has(pinDir) || (await confirmNewProjectDir(`${groups.join(", ")} -> ${pinDir}`, pinDir, yes, interactive, log))) {
+        const stat = lstatSync(pinDir, { throwIfNoEntry: false });
+        const owned = Boolean(stat?.isDirectory() && readSkillmuxMarker(pinDir) !== null);
+        // Only real directories can be adopted and only absent paths are created; anything else
+        // (such as a regular file or symlink) goes straight to syncTarget so it fails loudly.
+        if (dryRun || owned || migrating.has(pinDir) || (stat !== undefined && !stat.isDirectory())) {
           approvedDirs.add(pinDir);
-        } else {
-          unapproved.push({ groups, pinDir });
+          continue;
         }
+        const approved = await confirmProjectDir(
+          `${groups.join(", ")} -> ${pinDir}`,
+          pinDir,
+          stat ? "adopt" : "create",
+          yes,
+          interactive,
+          log,
+        );
+        if (approved) approvedDirs.add(pinDir);
+        else unapproved.push({ groups, pinDir });
       }
       for (const groupName of groupNames) {
         const group = surface.projectGroups[groupName]!;
@@ -336,7 +359,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       }
       const projectResults = syncProjectTargets(
         { vaultPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
-        { dryRun },
+        { dryRun, adoptUnmarked: true },
       );
       // Pin directories are created inside other people's repos. Without an ignore rule the
       // first sync dirties every pinned checkout, so add one to the clone's own exclude file.
@@ -357,6 +380,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
           sources: projectResult.sources,
           pin_dir: projectResult.pinDir,
           status: "synced" as const,
+          ...(projectResult.adopted ? { adopted: true } : {}),
           git_ignore: ignoreStatuses.get(projectResult.pinDir)!,
           added: projectResult.added,
           removed: projectResult.removed,
@@ -377,6 +401,11 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
         })),
       ];
       for (const projectResult of projectResults) {
+        if (projectResult.adopted) {
+          log(
+            `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: adopted existing directory; entries already there stay unmanaged${suffix}`,
+          );
+        }
         log(
           `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: ${pinCounts(projectResult)}${suffix}`,
         );

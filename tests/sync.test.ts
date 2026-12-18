@@ -317,7 +317,77 @@ describe("syncTarget", () => {
         { vaultPath, targetDir, targetName: "claude", coreSkillIds: [] },
         { dryRun: true },
       ),
-    ).toThrow("not owned by skillmux");
+    ).toThrow(`${targetDir} is not owned by skillmux — run skillmux init`);
+
+    rmSync(vaultPath, { recursive: true, force: true });
+    rmSync(targetDir, { recursive: true, force: true });
+  });
+
+  test("copy mode without adoptUnmarked includes targetDir and omits init hint", () => {
+    const vaultPath = tmpDir("skillmux-sync-vault-");
+    const targetDir = tmpDir("skillmux-sync-copy-unmarked-");
+
+    let message = "";
+    try {
+      syncTarget(
+        { vaultPath, targetDir, targetName: "codex", coreSkillIds: [] },
+        { mode: "copy" },
+      );
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+
+    expect(message).toBe(`${targetDir} is not owned by skillmux`);
+
+    rmSync(vaultPath, { recursive: true, force: true });
+    rmSync(targetDir, { recursive: true, force: true });
+  });
+
+  test("copy mode with adoptUnmarked writes schema v2 marker and keeps pre-existing entries untouched", () => {
+    const vaultPath = tmpDir("skillmux-sync-vault-");
+    writeSkillAt(vaultPath, "writing-clearly");
+    const targetDir = tmpDir("skillmux-sync-copy-adopt-");
+    mkdirSync(join(targetDir, "repo-owned"), { recursive: true });
+    writeFileSync(join(targetDir, "repo-owned", "SKILL.md"), "repo-owned\n");
+
+    const dry = syncTarget(
+      { vaultPath, targetDir, targetName: "agent-skills", coreSkillIds: ["writing-clearly"] },
+      { dryRun: true, adoptUnmarked: true, mode: "copy" },
+    );
+    expect(dry.adopted).toBe(true);
+    expect(dry.added).toEqual(["writing-clearly"]);
+    expect(existsSync(join(targetDir, ".skillmux"))).toBe(false);
+
+    const result = syncTarget(
+      { vaultPath, targetDir, targetName: "agent-skills", coreSkillIds: ["writing-clearly"] },
+      { adoptUnmarked: true, mode: "copy" },
+    );
+    expect(result.adopted).toBe(true);
+    expect(result.added).toEqual(["writing-clearly"]);
+    expect(readFileSync(join(targetDir, "repo-owned", "SKILL.md"), "utf8")).toBe("repo-owned\n");
+
+    const marker = readSkillmuxMarker(targetDir);
+    expect(marker?.schema_version).toBe(2);
+    expect(marker?.mode).toBe("copy");
+    expect(marker?.managed_entries).toEqual(["writing-clearly"]);
+
+    rmSync(vaultPath, { recursive: true, force: true });
+    rmSync(targetDir, { recursive: true, force: true });
+  });
+
+  test("copy mode with adoptUnmarked refuses same-name collision without writing marker", () => {
+    const vaultPath = tmpDir("skillmux-sync-vault-");
+    writeSkillAt(vaultPath, "writing-clearly");
+    const targetDir = tmpDir("skillmux-sync-copy-collide-");
+    mkdirSync(join(targetDir, "writing-clearly"), { recursive: true });
+
+    expect(() =>
+      syncTarget(
+        { vaultPath, targetDir, targetName: "agent-skills", coreSkillIds: ["writing-clearly"] },
+        { adoptUnmarked: true, mode: "copy" },
+      ),
+    ).toThrow(`unmanaged entry collisions in ${targetDir}: writing-clearly`);
+    expect(existsSync(join(targetDir, ".skillmux"))).toBe(false);
 
     rmSync(vaultPath, { recursive: true, force: true });
     rmSync(targetDir, { recursive: true, force: true });
@@ -1028,6 +1098,48 @@ describe("planSyncDrift", () => {
     expect(report.drifted[0]!.added).toEqual(["langgraph-cli"]);
 
     rmSync(join(homedir(), ".skillmux-drift-test"), { recursive: true, force: true });
+  });
+
+  test("plans an existing unmarked pinDir as drifted, and attributes pinDir failures to the pinDir rather than the agent dir", () => {
+    const vaultPath = vaultWith(["writing-clearly", "langgraph-cli"]);
+    const targetDir = join(homedir(), ".skillmux-drift-pin-test", "claude");
+    const okProject = tmpDir("skillmux-drift-pin-ok-");
+    const collidedProject = tmpDir("skillmux-drift-pin-collide-");
+    rmSync(join(homedir(), ".skillmux-drift-pin-test"), { recursive: true, force: true });
+    syncTarget({ vaultPath, targetDir, targetName: "claude", coreSkillIds: ["writing-clearly"] });
+
+    // Pre-existing unmarked pin dir with a non-colliding committed skill.
+    const okPinDir = resolveProjectPinDir(targetDir, okProject);
+    mkdirSync(join(okPinDir, "committed-skill"), { recursive: true });
+    // Pre-existing unmarked pin dir with a same-name collision.
+    const collidedPinDir = resolveProjectPinDir(targetDir, collidedProject);
+    mkdirSync(join(collidedPinDir, "langgraph-cli"), { recursive: true });
+
+    const report = planSyncDrift({
+      vaultPath,
+      targets: [
+        {
+          name: "claude",
+          dir: targetDir,
+          projectGroups: {
+            ok: { paths: [okProject], skills: ["langgraph-cli"] },
+            collided: { paths: [collidedProject], skills: ["langgraph-cli"] },
+          },
+        },
+      ],
+      coreSkillIds: ["writing-clearly"],
+    });
+
+    expect(report.drifted.map((entry) => ({ targetDir: entry.targetDir, added: entry.added }))).toEqual([
+      { targetDir: okPinDir, added: ["langgraph-cli"] },
+    ]);
+    expect(report.unplannable).toHaveLength(1);
+    expect(report.unplannable[0]!.targetDir).toBe(collidedPinDir);
+    expect(report.unplannable[0]!.reason).toContain("unmanaged entry collisions");
+
+    rmSync(join(homedir(), ".skillmux-drift-pin-test"), { recursive: true, force: true });
+    rmSync(okProject, { recursive: true, force: true });
+    rmSync(collidedProject, { recursive: true, force: true });
   });
 });
 

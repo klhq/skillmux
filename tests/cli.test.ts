@@ -947,6 +947,83 @@ describe("skillmux sync CLI", () => {
     resetCliHome();
   });
 
+  test("sync --dry-run and sync --yes handle a pre-existing unmarked project pin directory, and doctor passes afterwards", async () => {
+    resetCliHome();
+    const repo = mkdtempSync(join(tmpdir(), "skillmux-cli-sync-adopt-project-"));
+    const pinDir = join(repo, ".agents", "skills");
+    mkdirSync(join(pinDir, "custom-skill"), { recursive: true });
+    writeFileSync(join(pinDir, "custom-skill", "SKILL.md"), "---\nname: custom-skill\n---\n\nrepo skill\n");
+    writeCoreManifest([], [
+      `[project.demo]`,
+      `paths = ["${repo}"]`,
+      `skills = ["first-skill"]`,
+      `agents = ["codex", "antigravity"]`,
+    ]);
+
+    try {
+      const dry = await runWithAgents(["codex", "antigravity"], "sync", "--dry-run", "--no-pull");
+      expect(dry.exitCode).toBe(0);
+      expect(dry.stdout).toContain(`demo -> ${pinDir}: +1 -0`);
+      expect(existsSync(join(pinDir, ".skillmux"))).toBe(false);
+      expect(existsSync(join(pinDir, "first-skill"))).toBe(false);
+
+      const withoutYes = await runWithAgents(["codex", "antigravity"], "sync", "--no-pull");
+      expect(withoutYes.exitCode).toBe(0);
+      expect(withoutYes.stdout).toContain("adopting it requires approval");
+      expect(existsSync(join(pinDir, ".skillmux"))).toBe(false);
+      expect(existsSync(join(pinDir, "first-skill"))).toBe(false);
+
+      const withYes = await runWithAgents(["codex", "antigravity"], "sync", "--yes", "--no-pull");
+      expect(withYes.exitCode).toBe(0);
+      expect(withYes.stdout).toContain("adopted existing directory; entries already there stay unmanaged");
+      expect(existsSync(join(pinDir, "first-skill", "SKILL.md"))).toBe(true);
+      expect(readFileSync(join(pinDir, "custom-skill", "SKILL.md"), "utf8")).toContain("repo skill");
+
+      const marker = JSON.parse(readFileSync(join(pinDir, ".skillmux"), "utf8"));
+      expect(marker.schema_version).toBe(2);
+      expect(marker.mode).toBe("copy");
+      expect(marker.managed_entries).toEqual(["first-skill"]);
+
+      const doctor = await runWithAgents(["codex", "antigravity"], "doctor", "--json");
+      const checks = JSON.parse(doctor.stdout).data.checks as Array<{ name: string; ok: boolean; detail: string }>;
+      expect(checks.some((check) => check.name.startsWith("sync_drift:"))).toBe(false);
+      const driftCheck = checks.find((check) => check.name === "sync_drift");
+      expect(driftCheck?.ok).toBe(true);
+    } finally {
+      rmSync(manifestPath(), { force: true });
+      rmSync(repo, { recursive: true, force: true });
+      resetCliHome();
+    }
+  });
+
+  test("doctor --json attributes a project pin directory failure to the pinDir rather than the home directory", async () => {
+    resetCliHome();
+    const repo = mkdtempSync(join(tmpdir(), "skillmux-cli-doctor-pin-collide-"));
+    const pinDir = join(repo, ".agents", "skills");
+    mkdirSync(join(pinDir, "first-skill"), { recursive: true });
+    writeCoreManifest([], [
+      `[project.demo]`,
+      `paths = ["${repo}"]`,
+      `skills = ["first-skill"]`,
+      `agents = ["codex"]`,
+    ]);
+
+    try {
+      const doctor = await runWithAgents(["codex"], "doctor", "--json");
+      const checks = JSON.parse(doctor.stdout).data.checks as Array<{ name: string; ok: boolean; detail: string }>;
+      const homeShared = join(cliHome, ".agents", "skills");
+      expect(checks.some((check) => check.name === `sync_drift:${homeShared}`)).toBe(false);
+      const pinCheck = checks.find((check) => check.name === `sync_drift:${pinDir}`);
+      expect(pinCheck).toBeDefined();
+      expect(pinCheck?.ok).toBe(false);
+      expect(pinCheck?.detail).toContain(pinDir);
+    } finally {
+      rmSync(manifestPath(), { force: true });
+      rmSync(repo, { recursive: true, force: true });
+      resetCliHome();
+    }
+  });
+
   test("notes a machine with no agents instead of silently doing nothing", async () => {
     writeCoreManifest(["first-skill"]);
 
@@ -1365,6 +1442,31 @@ describe("skillmux core CLI", () => {
       expect(existsSync(join(plain, ".claude"))).toBe(false);
     } finally {
       rmSync(plain, { recursive: true, force: true });
+      cleanProject(repo);
+    }
+  });
+
+  test("project sync auto-adopts an existing unmarked pin directory and leaves committed skills untouched", async () => {
+    const repo = gitCheckout("https://github.com/acme/demo.git");
+    const pinDir = join(repo, ".agents", "skills");
+    mkdirSync(join(pinDir, "custom-skill"), { recursive: true });
+    writeFileSync(join(pinDir, "custom-skill", "SKILL.md"), "---\nname: custom-skill\n---\n\ncommitted skill\n");
+    projectManifest([`[project.demo]`, `remotes = ["github.com/acme/demo"]`, `skills = ["first-skill"]`, `agents = ["codex", "antigravity"]`]);
+    try {
+      const result = await runWithAgents(["codex", "antigravity"], "project", "sync", repo, "--json");
+      expect(result.exitCode).toBe(0);
+      const data = JSON.parse(result.stdout).data;
+      expect(data.pins).toHaveLength(1);
+      expect(data.pins[0].pin_dir).toBe(pinDir);
+      expect(data.pins[0].adopted).toBe(true);
+      expect(data.pins[0].added).toEqual(["first-skill"]);
+      expect(existsSync(join(pinDir, "first-skill", "SKILL.md"))).toBe(true);
+      expect(readFileSync(join(pinDir, "custom-skill", "SKILL.md"), "utf8")).toContain("committed skill");
+      const marker = JSON.parse(readFileSync(join(pinDir, ".skillmux"), "utf8"));
+      expect(marker.schema_version).toBe(2);
+      expect(marker.mode).toBe("copy");
+      expect(marker.managed_entries).toEqual(["first-skill"]);
+    } finally {
       cleanProject(repo);
     }
   });
