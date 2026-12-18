@@ -424,6 +424,11 @@ export async function runProject(
         console.log(`${path}: ${result.groups.join(", ")} feeds no agent this machine syncs`);
       } else {
         for (const pin of result.pins) {
+          if (pin.adopted) {
+            console.log(
+              `${pin.groups.join(", ")} -> ${pin.pin_dir}: adopted existing directory; entries already there stay unmanaged${suffix}`,
+            );
+          }
           console.log(`${pin.groups.join(", ")} -> ${pin.pin_dir}: ${pinCounts(pin)}${suffix}`);
           if (pin.skipped.length > 0) warn(`refused to sync ${pin.skipped.join(", ")}: skill directory contains a symlink`);
           if (pin.modified.length > 0) warn(modifiedPinsWarning(pin.pin_dir, pin.modified));

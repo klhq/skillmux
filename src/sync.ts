@@ -282,17 +282,36 @@ export function syncTarget(params: SyncTargetParams, options: SyncTargetOptions 
   let marker = readSkillmuxMarker(targetDir);
   let adopted = false;
   if (!marker) {
-    if (!adoptUnmarked) throw new Error(`not owned by skillmux — run skillmux init`);
+    if (!adoptUnmarked) {
+      throw new Error(
+        mode === "copy"
+          ? `${targetDir} is not owned by skillmux`
+          : `${targetDir} is not owned by skillmux — run skillmux init`,
+      );
+    }
     assertAdoptableDir(targetDir, vaultPath);
-    marker = {
-      schema_version: 1,
-      managed_by: "skillmux",
-      role: "target",
-      target: targetName,
-      vault_path: vaultPath,
-      managed_entries: [],
-      created_at: new Date().toISOString(),
-    };
+    const createdAt = new Date().toISOString();
+    marker = mode === "copy"
+      ? {
+          schema_version: 2,
+          managed_by: "skillmux",
+          role: "target",
+          target: targetName,
+          vault_path: vaultPath,
+          managed_entries: [],
+          mode: "copy",
+          entry_hashes: {},
+          created_at: createdAt,
+        }
+      : {
+          schema_version: 1,
+          managed_by: "skillmux",
+          role: "target",
+          target: targetName,
+          vault_path: vaultPath,
+          managed_entries: [],
+          created_at: createdAt,
+        };
     adopted = true;
   }
   if (marker.role === "local_vault") {
@@ -780,18 +799,22 @@ export interface ProjectPinSyncResult extends SyncTargetResult {
   pinDir: string;
 }
 
+interface CollectedProjectPinTarget {
+  path: string;
+  groups: string[];
+  sources: Record<string, string[]>;
+}
+
 /**
- * Syncs each project pin directory once. A path may appear in any number of groups, and its
- * directory receives the union of their skills. The wanted set is computed per directory
- * before anything is added or removed: syncing group by group would let each group prune
- * the links the previous one just made.
+ * Computes the unique project pin directories for `projectGroups` and the union of skills
+ * each receives. Syncing group by group would let each group prune the skills the previous
+ * one just placed.
  */
-export function syncProjectTargets(
-  params: SyncProjectTargetsParams,
-  options: SyncTargetOptions = {},
-): ProjectPinSyncResult[] {
-  const { vaultPath, targetDir, targetName, projectGroups, localVaultPaths = [] } = params;
-  const wanted = new Map<string, { path: string; groups: string[]; sources: Record<string, string[]> }>();
+function collectProjectPinTargets(
+  targetDir: string,
+  projectGroups: Record<string, ProjectGroupInput>,
+): Map<string, CollectedProjectPinTarget> {
+  const wanted = new Map<string, CollectedProjectPinTarget>();
 
   for (const [group, projectGroup] of Object.entries(projectGroups)) {
     for (const path of projectGroup.paths) {
@@ -811,6 +834,22 @@ export function syncProjectTargets(
     }
   }
 
+  return wanted;
+}
+
+/**
+ * Syncs each project pin directory once. A path may appear in any number of groups, and its
+ * directory receives the union of their skills. The wanted set is computed per directory
+ * before anything is added or removed: syncing group by group would let each group prune
+ * the links the previous one just made.
+ */
+export function syncProjectTargets(
+  params: SyncProjectTargetsParams,
+  options: SyncTargetOptions = {},
+): ProjectPinSyncResult[] {
+  const { vaultPath, targetDir, targetName, projectGroups, localVaultPaths = [] } = params;
+  const wanted = collectProjectPinTargets(targetDir, projectGroups);
+
   return [...wanted].map(([pinDir, { path, groups, sources }]) => ({
     groups,
     sources,
@@ -818,9 +857,8 @@ export function syncProjectTargets(
     pinDir,
     ...syncTarget(
       { vaultPath, targetDir: pinDir, targetName, coreSkillIds: Object.keys(sources), localVaultPaths },
-      // Never adoptUnmarked: a pin directory is created only after its own approval. Copies,
-      // because a skill in a checkout that links outside it is not loaded by every agent.
-      { dryRun: options.dryRun, mode: "copy" },
+      // Copies, because a skill in a checkout that links outside it is not loaded by every agent.
+      { dryRun: options.dryRun, adoptUnmarked: options.adoptUnmarked, mode: "copy" },
     ),
   }));
 }
@@ -910,35 +948,50 @@ export function planSyncDrift(params: {
         { dryRun: true, adoptUnmarked: true },
       );
       record({ target: target.name, targetDir: target.dir, added: core.added, removed: core.removed, updated: [] });
-
-      for (const result of syncProjectTargets(
-        {
-          vaultPath,
-          targetDir: target.dir,
-          targetName: target.name,
-          projectGroups: target.projectGroups,
-          localVaultPaths,
-        },
-        { dryRun: true },
-      )) {
-        record({
-          target: target.name,
-          targetDir: result.pinDir,
-          groups: result.groups,
-          added: result.added,
-          removed: result.removed,
-          updated: result.updated ?? [],
-        });
-        if (result.modified?.length) {
-          report.modified.push({ target: target.name, targetDir: result.pinDir, names: result.modified });
-        }
-      }
     } catch (error) {
       report.unplannable.push({
         target: target.name,
         targetDir: target.dir,
         reason: error instanceof Error ? error.message : String(error),
       });
+    }
+
+    let wanted: Map<string, CollectedProjectPinTarget>;
+    try {
+      wanted = collectProjectPinTargets(target.dir, target.projectGroups);
+    } catch (error) {
+      report.unplannable.push({
+        target: target.name,
+        targetDir: target.dir,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+
+    for (const [pinDir, { groups, sources }] of wanted) {
+      try {
+        const result = syncTarget(
+          { vaultPath, targetDir: pinDir, targetName: target.name, coreSkillIds: Object.keys(sources), localVaultPaths },
+          { dryRun: true, adoptUnmarked: true, mode: "copy" },
+        );
+        record({
+          target: target.name,
+          targetDir: pinDir,
+          groups,
+          added: result.added,
+          removed: result.removed,
+          updated: result.updated ?? [],
+        });
+        if (result.modified?.length) {
+          report.modified.push({ target: target.name, targetDir: pinDir, names: result.modified });
+        }
+      } catch (error) {
+        report.unplannable.push({
+          target: target.name,
+          targetDir: pinDir,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 

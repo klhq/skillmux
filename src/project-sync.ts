@@ -14,6 +14,7 @@ export interface ProjectDirSyncEntry {
   agents: string[];
   groups: string[];
   pin_dir: string;
+  adopted?: boolean;
   git_ignore: PinIgnoreStatus;
   added: string[];
   removed: string[];
@@ -107,7 +108,7 @@ export async function syncProjectDirectory(
     );
     const results = syncProjectTargets(
       { vaultPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
-      { dryRun },
+      { dryRun, adoptUnmarked: true },
     );
     for (const result of results) {
       pins.push({
@@ -115,6 +116,7 @@ export async function syncProjectDirectory(
         agents: surface.agents,
         groups: result.groups,
         pin_dir: result.pinDir,
+        ...(result.adopted ? { adopted: true } : {}),
         git_ignore: ensurePinIgnored(path, relative(path, result.pinDir), { dryRun }),
         added: result.added,
         removed: result.removed,
