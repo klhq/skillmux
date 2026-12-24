@@ -15,7 +15,7 @@ export type PinIgnoreStatus =
   /** Git or the filesystem failed, so the directory was neither inspected nor changed. Best effort: sync carries on. */
   | "error";
 
-function git(cwd: string, args: string[]): { code: number; out: string } {
+function git(cwd: string, args: string[]): { code: number | null; out: string } {
   const result = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
   return { code: result.exitCode, out: result.stdout.toString() };
 }
