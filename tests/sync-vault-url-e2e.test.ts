@@ -322,3 +322,30 @@ describe("skillmux sync output", () => {
     expect(stdout).toContain("1 directory would change (+0 -1 ~0), 0 unchanged (dry-run)");
   });
 });
+
+describe("skillmux sync --dry-run with flags that write", () => {
+  test("--restore-monolith only says what it would restore", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+    const skills = join(machine.home, ".agents", "skills");
+
+    const { exitCode, stdout } = await runSync(machine, "--restore-monolith", "--dry-run");
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("would restore to a vault symlink (dry-run)");
+    expect(lstatSync(skills).isDirectory()).toBe(true);
+    expect(lstatSync(join(skills, "demo-skill")).isSymbolicLink()).toBe(true);
+  });
+
+  test("--install-hook only says it would install the hook", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+
+    const { stdout } = await runSync(machine, "--install-hook", "--dry-run");
+    const json = await runSync(machine, "--install-hook", "--dry-run", "--json");
+
+    expect(stdout).toContain("would install post-merge hook (dry-run)");
+    expect(JSON.parse(json.stdout).data.hook_installed).toBe(false);
+    expect(existsSync(join(machine.vault, ".git", "hooks", "post-merge"))).toBe(false);
+  });
+});

@@ -340,8 +340,9 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     const name = label(surface.dir, surface.agents);
 
     if (restoreMonolith) {
-      const result = restoreMonolithTarget(surface.dir, vaultPath);
-      log(result.restored ? `${name}: restored to a vault symlink` : `${name}: not owned by skillmux, left untouched`);
+      const result = restoreMonolithTarget(surface.dir, vaultPath, { dryRun });
+      const restored = dryRun ? `would restore to a vault symlink ${dryRunTag()}` : "restored to a vault symlink";
+      log(result.restored ? `${name}: ${restored}` : `${name}: not owned by skillmux, left untouched`);
       summaries.push({ dir: surface.dir, agents: surface.agents, status: result.restored ? "restored" : "not_owned" });
       continue;
     }
@@ -550,9 +551,10 @@ async function syncCommand(
 
   let hookInstalled: boolean | undefined;
   if (installHook) {
-    const result = installPostMergeHook(expandHome(config.vault_path));
-    hookInstalled = result.installed;
-    log?.(result.installed ? "installed post-merge hook" : "post-merge hook already installed");
+    const result = installPostMergeHook(expandHome(config.vault_path), { dryRun });
+    hookInstalled = !dryRun && result.installed;
+    const installed = dryRun ? `would install post-merge hook ${dryRunTag()}` : "installed post-merge hook";
+    log?.(result.installed ? installed : "post-merge hook already installed");
   }
 
   const result = await executeSync({

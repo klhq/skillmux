@@ -700,7 +700,8 @@ export interface RestoreMonolithResult {
   restored: boolean;
 }
 
-export function restoreMonolith(targetDir: string, vaultPath: string): RestoreMonolithResult {
+/** With `dryRun`, makes the same checks and reports what it would restore. */
+export function restoreMonolith(targetDir: string, vaultPath: string, options: { dryRun?: boolean } = {}): RestoreMonolithResult {
   const marker = readSkillmuxMarker(targetDir);
   if (!marker) {
     return { restored: false };
@@ -726,6 +727,7 @@ export function restoreMonolith(targetDir: string, vaultPath: string): RestoreMo
   if (unmanagedEntries.length > 0) {
     throw new Error(`refusing to restore over unmanaged entries in ${targetDir}: ${unmanagedEntries.join(", ")}`);
   }
+  if (options.dryRun) return { restored: true };
   rmSync(targetDir, { recursive: true, force: true });
   symlinkSync(vaultPath, targetDir);
   return { restored: true };
@@ -876,7 +878,8 @@ export interface InstallHookResult {
   installed: boolean;
 }
 
-export function installPostMergeHook(vaultPath: string): InstallHookResult {
+/** With `dryRun`, `installed` says whether it would install the hook. */
+export function installPostMergeHook(vaultPath: string, options: { dryRun?: boolean } = {}): InstallHookResult {
   const hookPath = join(vaultPath, ".git", "hooks", "post-merge");
 
   if (existsSync(hookPath)) {
@@ -885,6 +888,7 @@ export function installPostMergeHook(vaultPath: string): InstallHookResult {
     throw new Error(`${hookPath} already exists and is not managed by skillmux — refusing to overwrite`);
   }
 
+  if (options.dryRun) return { installed: true };
   const script = `#!/bin/sh\n${HOOK_MARKER}\nskillmux sync\n`;
   writeFileSync(hookPath, script);
   chmodSync(hookPath, 0o755);
