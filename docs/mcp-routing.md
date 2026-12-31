@@ -258,7 +258,9 @@ Skillmux builds candidates in stages:
 4. An optional reranker scores the fused candidates.
 5. Returns up to effective `top_k` ranked candidates.
 
-The lexical index includes skill IDs, titles, descriptions, and aliases.
+The lexical index includes skill IDs, titles, descriptions, and aliases. A title
+that has the same words as its skill ID is not indexed again, so a name match
+counts once.
 Search keeps single-character terms such as `R` and distinguishes `C++`, `C#`,
 and `C`. Complete ID/title matching trims surrounding whitespace and ignores
 ASCII letter case. The lexical budget (`recall.k_lexical`) includes these exact
