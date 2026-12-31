@@ -50,6 +50,13 @@ describe("flagsFor", () => {
     }
   });
 
+  test("eval documents and offers its case and baseline files", () => {
+    for (const flag of ["--cases", "--baseline"]) {
+      expect(documentedFlags("eval")).toContain(flag);
+      expect(flagsFor("eval")).toContain(flag);
+    }
+  });
+
   test("deprecated flags are not suggested", () => {
     expect(flagsFor("scan")).not.toContain("--format");
   });

@@ -331,13 +331,15 @@ than updated; --fail-on none restores the old permissive behavior.
 recorded at install time, which otherwise blocks the update to avoid
 discarding local edits. --allow-local-source permits local/file:// sources.`,
 
-  eval: `eval: run retrieval evaluation against the holdout set
+  eval: `eval: run retrieval evaluation against a case file
 
 usage:
-  skillmux eval [--allow-degraded] [--json]
+  skillmux eval [--cases <path>] [--baseline <report.json>] [--allow-degraded] [--json]
   skillmux eval promote --since <window> [--from <export.jsonl>] [--out <path>] [--dry-run] [--yes] [--json]
 
 Accepts --context <name> / --server <url> to evaluate a remote deployment.
+--cases scores your own case file instead of the bundled one. --baseline takes a
+report written by "skillmux eval --json" and lists the cases whose rank moved.
 Waits for the embedding and reranker endpoints before scoring. When any case
 falls back to a degraded retrieval, the report says so and the command exits 1;
 --allow-degraded keeps exit 0 and still reports the count.

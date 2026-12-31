@@ -253,7 +253,8 @@ Skillmux builds candidates in stages:
 1. Skillmux places complete skill ID matches first in the lexical list, followed
    by complete title matches and SQLite FTS5 matches ranked with BM25.
 2. Local or remote embeddings rank semantic similarity.
-3. Reciprocal-rank fusion combines both lists.
+3. Reciprocal-rank fusion combines both lists. When two skills get the same
+   score, the one ranked higher in the lexical list comes first.
 4. An optional reranker scores the fused candidates.
 5. Returns up to effective `top_k` ranked candidates.
 
