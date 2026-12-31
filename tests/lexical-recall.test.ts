@@ -127,3 +127,47 @@ test("complete IDs precede complete titles and BM25-only candidates within the l
     expect(db.query("SELECT count(*) AS n FROM skills").get()).toEqual({ n: 4 });
   });
 });
+
+function indexedTitles(db: Database): Record<string, string> {
+  const rows = db.query("SELECT skill_id, title FROM skills_fts").all() as { skill_id: string; title: string }[];
+  return Object.fromEntries(rows.map((row) => [row.skill_id, row.title]));
+}
+
+test("a title that repeats the skill ID is not indexed a second time", () => {
+  withIndex((db) => {
+    const rows = [
+      skill("zebra-widget", { title: "zebra-widget" }),
+      skill("otter-gadget", { title: "Otter Gadget" }),
+      skill("heron-tool", { title: "Heron deployment helper" }),
+      skill("lynx-tool", { title: "代码审计" }),
+    ];
+    const expected = { "zebra-widget": "", "otter-gadget": "", "heron-tool": "Heron deployment helper", "lynx-tool": "代码 审计" };
+
+    replaceSkills(db, rows);
+    expect(indexedTitles(db)).toEqual(expected);
+
+    for (const row of rows) upsertSkill(db, { ...row, aliases: [], body: "Instructions" });
+    expect(indexedTitles(db)).toEqual(expected);
+
+    // Only the FTS copy is dropped: the stored title and title matching are unchanged.
+    expect(ftsSearch(db, "Otter Gadget", 1).map((row) => row.title)).toEqual(["Otter Gadget"]);
+    expect(ftsSearch(db, "deployment", 5).map((row) => row.skill_id)).toEqual(["heron-tool"]);
+  });
+});
+
+test("opening a version 4 index drops the duplicated titles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "skillmux-dedup-fts-"));
+  let db = openIndex(dir);
+  try {
+    replaceSkills(db, [skill("zebra-widget", { title: "zebra-widget" })]);
+    db.run("UPDATE skills_fts SET title = 'zebra-widget'");
+    db.run("UPDATE index_meta SET value = '4' WHERE key = 'lexical_schema_version'");
+    db.close();
+    db = openIndex(dir);
+    expect(indexedTitles(db)).toEqual({ "zebra-widget": "" });
+    expect(ftsSearch(db, "widget", 5).map((row) => row.title)).toEqual(["zebra-widget"]);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

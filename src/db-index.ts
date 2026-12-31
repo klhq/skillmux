@@ -48,7 +48,7 @@ export function openIndex(stateDir: string): Database {
 function migrateLexicalIndex(db: Database): void {
   db.transaction(() => {
     const version = getIndexMeta(db, "lexical_schema_version");
-    if (version === "4") return;
+    if (version === "5") return;
     db.run("DROP TABLE IF EXISTS skills_fts");
     db.run(`CREATE VIRTUAL TABLE skills_fts USING fts5(
       skill_id, title, description, aliases,
@@ -57,14 +57,23 @@ function migrateLexicalIndex(db: Database): void {
     for (const row of db.query("SELECT skill_id, title, description, aliases FROM skills").all() as SkillRow[]) {
       insertFts(db, row);
     }
-    setIndexMeta(db, "lexical_schema_version", "4");
+    setIndexMeta(db, "lexical_schema_version", "5");
   })();
 }
 
+/** The words of an indexed value, for telling whether two columns say the same thing. */
+function words(text: string): string {
+  return text.toLowerCase().split(/[^\p{L}\p{N}+#]+/u).filter(Boolean).join(" ");
+}
+
 function insertFts(db: Database, row: Omit<SkillRow, "content_sha256">): void {
+  // A title normally repeats the skill ID (it comes from the frontmatter name,
+  // which names the skill's directory). Indexing both would count every name
+  // match twice in BM25, so a repeated title is left out.
+  const title = segmentForFts(row.title);
   db.run(
     "INSERT INTO skills_fts (skill_id, title, description, aliases) VALUES (?, ?, ?, ?)",
-    [row.skill_id, segmentForFts(row.title), segmentForFts(row.description), segmentForFts(row.aliases)],
+    [row.skill_id, words(title) === words(row.skill_id) ? "" : title, segmentForFts(row.description), segmentForFts(row.aliases)],
   );
 }
 
