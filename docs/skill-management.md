@@ -284,7 +284,8 @@ With `vault_url` set in `config.toml` (see
 [Vault remote](configuration.md#vault-remote)), sync first clones the vault
 into `vault_path` or fast-forwards it from that remote, so one command fetches
 and delivers. `--no-pull` skips the fetch and syncs what is on disk, and
-`--dry-run` reports whether it would clone or update without running git.
+`--dry-run` plans from a temporary copy brought up to date, leaving the vault
+alone.
 
 Install a vault-checkout Git hook when merges can change `skillmux.toml`:
 

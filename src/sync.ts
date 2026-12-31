@@ -181,6 +181,9 @@ export interface SyncTargetParams {
   targetName: string;
   coreSkillIds: string[];
   localVaultPaths?: string[];
+  /** Where to read skills from, when that is not `vaultPath`: a dry run's copy of the remote.
+   *  Markers still record and compare `vaultPath`. */
+  contentPath?: string;
 }
 
 export interface SyncTargetResult {
@@ -243,15 +246,16 @@ function assertAdoptableDir(dir: string, vaultPath: string): void {
     throw new Error(`${dir} is a symbolic link; classify or migrate it before skillmux can manage it`);
   }
   if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
-  if (realpathSync(dir) === realpathSync(vaultPath)) {
+  // A dry run can plan for a vault that has not been cloned yet.
+  if (existsSync(vaultPath) && realpathSync(dir) === realpathSync(vaultPath)) {
     throw new Error(`${dir} is the vault itself; it cannot be managed as an agent directory`);
   }
 }
 
 export function syncTarget(params: SyncTargetParams, options: SyncTargetOptions = {}): SyncTargetResult {
-  const { vaultPath, targetDir, targetName, coreSkillIds, localVaultPaths = [] } = params;
+  const { vaultPath, targetDir, targetName, coreSkillIds, localVaultPaths = [], contentPath = vaultPath } = params;
   const { dryRun = false, adoptUnmarked = false, mode = "link" } = options;
-  const skillSource = (skillId: string) => resolveSkillRoot(skillId, vaultPath, localVaultPaths) ?? vaultPath;
+  const skillSource = (skillId: string) => resolveSkillRoot(skillId, contentPath, localVaultPaths) ?? contentPath;
 
   if (mode === "copy" && !existsSync(targetDir)) {
     const fresh: SkillmuxMarker = {
@@ -788,6 +792,8 @@ export interface SyncProjectTargetsParams {
   targetName: string;
   projectGroups: Record<string, ProjectGroupInput>;
   localVaultPaths?: string[];
+  /** As in SyncTargetParams. */
+  contentPath?: string;
 }
 
 export interface ProjectPinSyncResult extends SyncTargetResult {
@@ -847,7 +853,7 @@ export function syncProjectTargets(
   params: SyncProjectTargetsParams,
   options: SyncTargetOptions = {},
 ): ProjectPinSyncResult[] {
-  const { vaultPath, targetDir, targetName, projectGroups, localVaultPaths = [] } = params;
+  const { vaultPath, targetDir, targetName, projectGroups, localVaultPaths = [], contentPath } = params;
   const wanted = collectProjectPinTargets(targetDir, projectGroups);
 
   return [...wanted].map(([pinDir, { path, groups, sources }]) => ({
@@ -856,7 +862,7 @@ export function syncProjectTargets(
     path,
     pinDir,
     ...syncTarget(
-      { vaultPath, targetDir: pinDir, targetName, coreSkillIds: Object.keys(sources), localVaultPaths },
+      { vaultPath, contentPath, targetDir: pinDir, targetName, coreSkillIds: Object.keys(sources), localVaultPaths },
       // Copies, because a skill in a checkout that links outside it is not loaded by every agent.
       { dryRun: options.dryRun, adoptUnmarked: options.adoptUnmarked, mode: "copy" },
     ),

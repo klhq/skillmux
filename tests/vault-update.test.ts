@@ -264,10 +264,11 @@ describe("refreshVault", () => {
 
     const result = await refreshVault(
       { vault_path: vaultPath, vault_url: remote.url, agents: ["opencode"] },
-      { dryRun: true, noPull: false },
+      { dryRun: true, noPull: false, scratchDir: tempDir() },
     );
 
-    expect(result).toEqual({ status: "skipped", reason: "dry-run", would: "clone" });
+    expect(result).toMatchObject({ status: "skipped", reason: "dry-run", would: "clone", includes_remote_changes: true });
+    expect(existsSync(join(result.contentPath!, "first.txt"))).toBe(true);
     expect(existsSync(vaultPath)).toBe(false);
   });
 
@@ -279,10 +280,11 @@ describe("refreshVault", () => {
 
     const result = await refreshVault(
       { vault_path: vaultPath, vault_url: remote.url, agents: ["opencode"] },
-      { dryRun: true, noPull: false },
+      { dryRun: true, noPull: false, scratchDir: tempDir() },
     );
 
-    expect(result).toEqual({ status: "skipped", reason: "dry-run", would: "update" });
+    expect(result).toMatchObject({ status: "skipped", reason: "dry-run", would: "update", includes_remote_changes: true });
+    expect(existsSync(join(result.contentPath!, "second.txt"))).toBe(true);
     expect(existsSync(join(vaultPath, "second.txt"))).toBe(false);
   });
 
@@ -297,7 +299,7 @@ describe("refreshVault", () => {
           agents: ["opencode"],
           egress: { allowed_hosts: ["github.com"] },
         },
-        { dryRun: true, noPull: false },
+        { dryRun: true, noPull: false, scratchDir: tempDir() },
       ),
     ).rejects.toThrow("not in [egress] allowed_hosts");
   });
@@ -311,7 +313,7 @@ describe("refreshVault", () => {
     await expect(
       refreshVault(
         { vault_path: vaultPath, vault_url: other.url, agents: ["opencode"] },
-        { dryRun: true, noPull: false },
+        { dryRun: true, noPull: false, scratchDir: tempDir() },
       ),
     ).rejects.toThrow(new RegExp(`${remote.url}.*${other.url}|${other.url}.*${remote.url}`));
   });

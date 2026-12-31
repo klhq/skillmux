@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expandHome } from "./config";
 import { assertHostAllowed } from "./install";
@@ -109,22 +109,82 @@ export type VaultSkipReason = "no-vault-url" | "no-agents" | "no-pull" | "dry-ru
 
 export type RefreshVaultResult =
   | VaultUpdateResult
-  | { status: "skipped"; reason: VaultSkipReason; would?: "clone" | "update" };
+  | { status: "skipped"; reason: Exclude<VaultSkipReason, "dry-run"> }
+  | DryRunVaultResult;
+
+export interface DryRunVaultResult {
+  status: "skipped";
+  reason: "dry-run";
+  /** Absent when the checkout is already current, or when it cannot be brought current. */
+  would?: "clone" | "update";
+  /** False when the plan is made from the local vault and may miss what is on the remote. */
+  includes_remote_changes: boolean;
+  /** What a real sync would report about the vault. */
+  warning?: string;
+  error?: string;
+}
 
 export interface RefreshVaultOptions {
   dryRun: boolean;
   noPull: boolean;
+  /** An empty directory a dry run may write into; the caller removes it after planning. */
+  scratchDir?: string;
+}
+
+/**
+ * Runs the real update on a copy of the vault, so a dry run meets the same dirty, diverged or
+ * unreachable cases a sync would. `contentPath` is the tree to plan from.
+ */
+async function previewVault(
+  target: VaultUpdateParams,
+  scratchDir: string,
+): Promise<{ result: DryRunVaultResult; contentPath: string }> {
+  await assertVaultTarget(target);
+  const { vaultPath } = target;
+  const copy = join(scratchDir, "vault");
+  const checkout = existsSync(join(vaultPath, ".git"));
+  const local = (problem: { warning?: string; error?: string }) => ({
+    result: { status: "skipped" as const, reason: "dry-run" as const, includes_remote_changes: false, ...problem },
+    contentPath: vaultPath,
+  });
+
+  if (checkout) {
+    // A linked worktree or submodule keeps its git data elsewhere, so a merge in a copy would
+    // write to the real repository.
+    if (!lstatSync(join(vaultPath, ".git")).isDirectory()) {
+      return local({ warning: `${vaultPath}/.git is not a directory, so a dry run cannot preview the update` });
+    }
+    const hooks = join(vaultPath, ".git", "hooks");
+    cpSync(vaultPath, copy, { recursive: true, verbatimSymlinks: true, filter: (source) => source !== hooks });
+    // The merge below must not run a post-merge hook: the one skillmux installs syncs for real.
+    const disabled = await runGit(["config", "core.hooksPath", "/dev/null"], copy);
+    if (!disabled.ok) return local({ warning: `cannot preview the update: ${disabled.stderr}` });
+  }
+
+  const update = await updateVault({ ...target, vaultPath: copy });
+  if (update.status === "failed") {
+    const asVault = (message?: string) => message?.replaceAll(copy, vaultPath);
+    return local({
+      ...(update.warning ? { warning: asVault(update.warning) } : {}),
+      ...(update.error ? { error: asVault(update.error) } : {}),
+    });
+  }
+  const would = update.status === "cloned" ? "clone" : update.status === "updated" ? "update" : undefined;
+  return {
+    result: { status: "skipped", reason: "dry-run", includes_remote_changes: true, ...(would ? { would } : {}) },
+    contentPath: copy,
+  };
 }
 
 /**
  * Decides whether `skillmux sync` should bring the vault current, and does it.
  * A host without vault_url, or without agents to deliver skills to, is left
- * exactly as it was.
+ * exactly as it was. `contentPath` is set only for a dry run that read the remote.
  */
 export async function refreshVault(
   config: Pick<Config, "vault_path" | "vault_url" | "agents" | "egress">,
   options: RefreshVaultOptions,
-): Promise<RefreshVaultResult> {
+): Promise<RefreshVaultResult & { contentPath?: string }> {
   if (config.vault_url === undefined) return { status: "skipped", reason: "no-vault-url" };
   if (config.agents.length === 0) return { status: "skipped", reason: "no-agents" };
   if (process.env[SYNC_ACTIVE_ENV] === "1") return { status: "skipped", reason: "nested" };
@@ -132,8 +192,9 @@ export async function refreshVault(
   const vaultPath = expandHome(config.vault_path);
   const target = { vaultPath, vaultUrl: config.vault_url, allowedHosts: config.egress?.allowed_hosts };
   if (options.dryRun) {
-    await assertVaultTarget(target);
-    return { status: "skipped", reason: "dry-run", would: existsSync(join(vaultPath, ".git")) ? "update" : "clone" };
+    if (options.scratchDir === undefined) throw new Error("a dry run needs a scratch directory");
+    const { result, contentPath } = await previewVault(target, options.scratchDir);
+    return { ...result, contentPath };
   }
   return updateVault(target);
 }

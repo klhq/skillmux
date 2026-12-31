@@ -1,6 +1,7 @@
 import { unknownOptionError } from "../arg-errors";
-import { existsSync, lstatSync } from "node:fs";
-import { relative } from "node:path";
+import { existsSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { expandHome, loadConfig } from "../config";
 import {
   everyProjectPathMissing,
@@ -139,6 +140,8 @@ export interface ExecuteSyncOptions {
   warn?: (line: string) => void;
   /** An already-loaded config, so a caller that needed one does not pay for a second read. */
   config?: Config;
+  /** A dry run's copy of the remote vault, to read the manifest and skills from. */
+  contentPath?: string;
 }
 
 export interface ExecuteSyncResult {
@@ -244,12 +247,14 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
   const config = options.config ?? (await loadConfig());
   const vaultPath = expandHome(config.vault_path);
 
-  const manifestPath = resolveManifestPath(vaultPath);
+  const contentPath = options.contentPath ?? vaultPath;
+
+  const manifestPath = resolveManifestPath(contentPath);
   if (!manifestPath) return { manifestFound: false, notes: [], dirs: [], retired: [] };
 
   const manifest = loadManifest(await Bun.file(manifestPath).text(), { projectRoots: config.project_roots ?? [] });
   const localVaultPaths = config.local_vault_paths.map(expandHome);
-  const { notes } = validateManifest(manifest, vaultPath, localVaultPaths);
+  const { notes } = validateManifest(manifest, contentPath, localVaultPaths);
   if (config.agents.length === 0) notes.push(NO_AGENTS_NOTE);
   for (const note of notes) log(`${cyan("note:")} ${note}`);
   const surfaces = resolveSyncSurfaces(manifest, config.agents);
@@ -282,6 +287,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     const result = syncTarget(
       {
         vaultPath,
+        contentPath,
         targetDir: surface.dir,
         targetName: surface.id,
         coreSkillIds: manifest.core.skills,
@@ -358,7 +364,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
         };
       }
       const projectResults = syncProjectTargets(
-        { vaultPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
+        { vaultPath, contentPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
         { dryRun, adoptUnmarked: true },
       );
       // Pin directories are created inside other people's repos. Without an ignore rule the
@@ -442,11 +448,23 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
 }
 
 export async function runSync(args: string[]): Promise<void> {
-  const { dryRun, restoreMonolith, installHook, noPull, yes, isJson } = parseSyncArgs(args);
+  const parsed = parseSyncArgs(args);
+  const scratchDir = parsed.dryRun ? mkdtempSync(join(tmpdir(), "skillmux-dry-run-")) : undefined;
+  try {
+    await syncCommand(parsed, scratchDir);
+  } finally {
+    if (scratchDir !== undefined) rmSync(scratchDir, { recursive: true, force: true });
+  }
+}
+
+async function syncCommand(
+  { dryRun, restoreMonolith, installHook, noPull, yes, isJson }: ReturnType<typeof parseSyncArgs>,
+  scratchDir: string | undefined,
+): Promise<void> {
   const config = await loadConfig();
   const log = isJson ? undefined : (line: string) => console.log(line);
 
-  const vaultUpdate = await refreshVault(config, { dryRun, noPull });
+  const { contentPath, ...vaultUpdate } = await refreshVault(config, { dryRun, noPull, scratchDir });
   if (vaultUpdate.status === "failed") {
     if (vaultUpdate.error) {
       process.exitCode = 1;
@@ -457,7 +475,15 @@ export async function runSync(args: string[]): Promise<void> {
     if (vaultUpdate.reason === "nested") {
       log?.("vault: not pulling, this sync was started by a vault pull (SKILLMUX_SYNC_ACTIVE is set)");
     }
-    if (vaultUpdate.reason === "dry-run") log?.(`vault: would ${vaultUpdate.would} ${config.vault_url} ${dryRunTag()}`);
+    if (vaultUpdate.reason === "dry-run") {
+      const problem = vaultUpdate.error ?? vaultUpdate.warning;
+      if (problem !== undefined) {
+        if (!isJson) warn(`${problem}\nPlanning from the local vault, so the plan may be out of date.`);
+      } else {
+        const action = vaultUpdate.would ? `would ${vaultUpdate.would}` : "up-to-date";
+        log?.(`vault: ${action} ${config.vault_url} ${dryRunTag()}`);
+      }
+    }
   } else {
     log?.(`vault: ${vaultUpdate.status} ${config.vault_url}`);
   }
@@ -475,6 +501,7 @@ export async function runSync(args: string[]): Promise<void> {
     yes,
     interactive: !isJson && isInteractive(),
     config,
+    contentPath,
     log,
     warn: isJson ? undefined : (line: string) => warn(line),
   });

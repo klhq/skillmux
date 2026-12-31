@@ -466,12 +466,18 @@ checkout has no upstream (including a detached HEAD), sync delivers from the
 existing clone, reports the checkout problem, and exits 1.
 Inspect the reported changes before discarding them; do not edit the vault.
 The same exit behavior applies when another command invokes sync. `--no-pull`
-skips the checkout check. `--dry-run` writes nothing and, with `vault_url`,
-reports whether it would clone or update without checking the checkout state.
+skips the checkout check. `--dry-run` changes neither the vault nor any skill
+directory. With `vault_url` it updates a temporary copy of the vault and plans
+from that, so the plan includes what is on the remote. If the remote is
+unreachable or the checkout cannot be updated, it warns, plans from the local
+vault and exits 0 unless the plan itself fails. `--dry-run --no-pull` plans from
+the local vault without contacting the remote.
 With `--json`, `data.vault_update` carries `status`
 (`cloned`, `updated`, `up-to-date`, `skipped` or `failed`) plus `reason`
 (`no-vault-url`, `no-agents`, `no-pull`, `dry-run` or `nested`), `would` or
-`warning` or `error` when they apply. See
+`warning` or `error` when they apply. A dry run also carries
+`includes_remote_changes`; its `would` (`clone` or `update`) is absent when
+there is nothing to pull. See
 [Vault remote](configuration.md#vault-remote) and
 [Synchronize agent directories](skill-management.md#synchronize-agent-directories).
 
