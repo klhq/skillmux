@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.
 
+## [1.21.8](https://github.com/klhq/skillmux/compare/v1.21.7...v1.21.8) (2026-12-31)
+
+
+### Fixed
+
+* **retrieval:** count a skill's name once in lexical ranking ([#327](https://github.com/klhq/skillmux/issues/327)) ([7a99df8](https://github.com/klhq/skillmux/commit/7a99df868f67a26aceb52db30893ca0dc39e9dd4))
+
 ## [1.21.7](https://github.com/klhq/skillmux/compare/v1.21.6...v1.21.7) (2026-12-31)
 
 
