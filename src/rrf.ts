@@ -19,13 +19,10 @@ export function reciprocalRankFusion<T extends RankedItem>(lexical: T[], semanti
   };
   add(lexical, "lexical");
   add(semantic, "semantic");
+  // Equal scores go to the better lexical rank, with lexical misses last. No
+  // further key is needed: two skills with the same score cannot share a lexical
+  // rank, and cannot both be absent from the lexical list.
   return [...byId.values()]
-    .sort((a, b) =>
-      b.score - a.score
-      || Number(a.semantic === Infinity) - Number(b.semantic === Infinity)
-      || a.semantic - b.semantic
-      || a.lexical - b.lexical
-      || a.item.skill_id.localeCompare(b.item.skill_id),
-    )
+    .sort((a, b) => b.score - a.score || a.lexical - b.lexical)
     .map((entry) => entry.item);
 }
