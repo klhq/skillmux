@@ -12,6 +12,9 @@ afterEach(() => cleanupTempDirs());
 function repo(): string {
   const dir = tempDir();
   git(dir, "init", "-q", "-b", "main");
+  // A developer's global gitignore may already cover .claude/skills. The repo's own setting wins
+  // over it, and unlike an environment variable it also reaches the git that src/ spawns.
+  git(dir, "config", "core.excludesFile", "/dev/null");
   return dir;
 }
 
