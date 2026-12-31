@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **sync:** report dirty or locally ahead vaults, detached checkouts, and branches without an upstream as errors and exit non-zero after delivering existing skills. Unreachable remotes still warn and continue.
 
+## [1.21.7](https://github.com/klhq/skillmux/compare/v1.21.6...v1.21.7) (2026-12-31)
+
+
+### Fixed
+
+* **release:** keep CUDA libraries out of the linux-x64 package and speed up CI ([#326](https://github.com/klhq/skillmux/issues/326)) ([a776a8e](https://github.com/klhq/skillmux/commit/a776a8e82de22f2435942258a87e39bb94a58ae4))
+* **retrieval:** break RRF ties by lexical rank ([#324](https://github.com/klhq/skillmux/issues/324)) ([69a8142](https://github.com/klhq/skillmux/commit/69a8142a6012f6aaaa3205f0487ac47885948e26))
+
 ## [1.21.6](https://github.com/klhq/skillmux/compare/v1.21.5...v1.21.6) (2026-12-31)
 
 
