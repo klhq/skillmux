@@ -39,7 +39,7 @@ describe("skillmux sync with a ~ project path", () => {
     ]);
 
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: expect.not.stringContaining("error") });
-    expect(stdout).toContain(join(repo, ".claude", "skills"));
+    expect(stdout).toContain("~/code/repo1/.claude/skills (go)\n  + demo-skill\n");
     const pin = join(repo, ".claude", "skills", "demo-skill");
     expect(lstatSync(pin).isDirectory()).toBe(true);
     expect(readFileSync(join(pin, "SKILL.md"), "utf-8")).toBe(readFileSync(join(vault, "demo-skill", "SKILL.md"), "utf-8"));

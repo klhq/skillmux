@@ -63,7 +63,7 @@ describe("a ~ project path reaches every command that reads the manifest", () =>
     const m = machine(tildeManifest());
     const result = await m.run(["sync", "--dry-run"]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain(join(m.repo, ".claude", "skills"));
+    expect(result.stdout).toContain("~/code/repo1/.claude/skills (go)\n  + demo-skill\n");
   });
 
   test("agent rehome plans the marker in the project directory", async () => {
@@ -143,7 +143,7 @@ describe("a project path that belongs to several groups", () => {
   test("sync --dry-run names the group behind each link", async () => {
     const m = machine(manifest, { skills });
     const result = await m.run(["sync", "--dry-run"]);
-    expect(result.stdout).toContain("go, rust ->");
+    expect(result.stdout).toContain("~/code/repo1/.claude/skills (go, rust)\n");
     expect(result.stdout).toContain("go-practice (go)");
     expect(result.stdout).toContain("rust-practice (rust)");
   });

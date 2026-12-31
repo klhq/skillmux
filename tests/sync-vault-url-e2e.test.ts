@@ -209,7 +209,7 @@ describe("skillmux sync with vault_url", () => {
 
     expect(exitCode).toBe(0);
     expect(stdout).toContain(`vault: would update ${machine.remote.url} (dry-run)`);
-    expect(stdout).toContain("+1 -0");
+    expect(stdout).toContain("  + new-skill\n");
     expect(git(machine.vault, "rev-parse", "HEAD")).toBe(head);
     expect(existsSync(join(skills, "new-skill"))).toBe(false);
   });
@@ -230,7 +230,7 @@ describe("skillmux sync with vault_url", () => {
 
     const { stdout } = await runSync(machine, "--dry-run");
 
-    expect(stdout).toContain("+1 -0");
+    expect(stdout).toContain("  + demo-skill\n");
     expect(existsSync(machine.vault)).toBe(false);
     expect(existsSync(join(machine.home, ".agents"))).toBe(false);
   });
@@ -270,7 +270,7 @@ describe("skillmux sync with vault_url", () => {
     const { exitCode, stdout, stderr } = await runSync(machine, "--dry-run");
 
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("+0 -0");
+    expect(stdout).toContain("1 directory unchanged (dry-run)");
     expect(stderr).toContain(machine.vault);
     expect(stderr).toContain("uncommitted changes");
   });
@@ -293,5 +293,32 @@ describe("skillmux sync with vault_url", () => {
     await runSyncWithEnv(machine, { TMPDIR: scratch }, "--dry-run");
 
     expect(readdirSync(scratch)).toEqual([]);
+  });
+});
+
+describe("skillmux sync output", () => {
+  test("names each changed skill and counts the unchanged directories", async () => {
+    const machine = setup('agents = ["opencode", "claude-code"]\n');
+
+    const first = await runSync(machine, "--yes");
+    const again = await runSync(machine);
+    const verbose = await runSync(machine, "--verbose");
+
+    expect(first.stdout).toContain("~/.agents/skills (opencode)\n  + demo-skill\n");
+    expect(first.stdout).toContain("2 directories changed (+2 -0 ~0), 0 unchanged");
+    expect(again.stdout).toContain("2 directories unchanged");
+    expect(again.stdout).not.toContain("~/.agents/skills");
+    expect(verbose.stdout).toContain("~/.agents/skills (opencode)\n  unchanged\n");
+  });
+
+  test("a dry run says what would change", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+    machine.remote.publish("skillmux.toml", "[core]\nskills = []\n");
+
+    const { stdout } = await runSync(machine, "--dry-run");
+
+    expect(stdout).toContain("  - demo-skill\n");
+    expect(stdout).toContain("1 directory would change (+0 -1 ~0), 0 unchanged (dry-run)");
   });
 });

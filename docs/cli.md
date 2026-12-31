@@ -454,7 +454,7 @@ skillmux project sync "$CLAUDE_PROJECT_DIR" >/dev/null 2>&1 || true
 ## Sync (`skillmux sync`)
 
 ```sh
-skillmux sync [--dry-run] [--no-pull] [--restore-monolith] [--install-hook] [--yes] [--json]
+skillmux sync [--dry-run] [--no-pull] [--restore-monolith] [--install-hook] [--yes] [--verbose] [--json]
 ```
 
 `sync` applies the manifest to the skill directory of each configured agent.
@@ -472,6 +472,9 @@ from that, so the plan includes what is on the remote. If the remote is
 unreachable or the checkout cannot be updated, it warns, plans from the local
 vault and exits 0 unless the plan itself fails. `--dry-run --no-pull` plans from
 the local vault without contacting the remote.
+The output lists each directory that changes, with the skills added (`+`),
+removed (`-`) or recopied (`~`), and counts the unchanged ones on the last
+line. `--verbose` lists every directory and the groups behind each skill.
 With `--json`, `data.vault_update` carries `status`
 (`cloned`, `updated`, `up-to-date`, `skipped` or `failed`) plus `reason`
 (`no-vault-url`, `no-agents`, `no-pull`, `dry-run` or `nested`), `would` or

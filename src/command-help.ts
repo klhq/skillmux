@@ -60,7 +60,7 @@ usage:
   sync: `sync: apply the manifest to the skill directories of this machine's agents
 
 usage:
-  skillmux sync [--dry-run] [--no-pull] [--restore-monolith] [--install-hook] [--yes] [--json]
+  skillmux sync [--dry-run] [--no-pull] [--restore-monolith] [--install-hook] [--yes] [--verbose] [--json]
 
 Agents come from "agents" in config.toml; each one's skill directory is fixed
 (several agents can share one, e.g. ~/.agents/skills). [core] goes into every
@@ -71,6 +71,7 @@ With "vault_url" in config.toml, sync first clones the vault into vault_path
 or fast-forwards it from that remote, so one command fetches and delivers. A
 host with no agents is left alone, and an unreachable remote warns and syncs
 the clone already on disk. --no-pull skips the fetch.
+Only directories that change are listed; --verbose lists them all.
 
 --dry-run prints what would change without writing. --yes approves creating
 a project skill directory that does not exist yet (its path comes from the
