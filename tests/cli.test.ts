@@ -815,7 +815,7 @@ describe("skillmux sync CLI", () => {
     expect(existsSync(join(cliHome, ".claude", "skills", "first-skill", "SKILL.md"))).toBe(true);
     expect(existsSync(join(cliHome, ".agents", "skills", "first-skill", "SKILL.md"))).toBe(true);
     expect(readSkillmuxMarker(join(cliHome, ".agents", "skills"))?.target).toBe("agent-skills");
-    expect(result.stdout).toContain(`${join(cliHome, ".agents", "skills")} (opencode, windsurf): +1 -0`);
+    expect(result.stdout).toContain("~/.agents/skills (opencode, windsurf)\n  + first-skill\n");
 
     rmSync(manifestPath(), { force: true });
     resetCliHome();
@@ -963,7 +963,7 @@ describe("skillmux sync CLI", () => {
     try {
       const dry = await runWithAgents(["codex", "antigravity"], "sync", "--dry-run", "--no-pull");
       expect(dry.exitCode).toBe(0);
-      expect(dry.stdout).toContain(`demo -> ${pinDir}: +1 -0`);
+      expect(dry.stdout).toContain(`${pinDir} (demo)\n  + first-skill\n`);
       expect(existsSync(join(pinDir, ".skillmux"))).toBe(false);
       expect(existsSync(join(pinDir, "first-skill"))).toBe(false);
 

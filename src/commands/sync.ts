@@ -1,7 +1,8 @@
 import { unknownOptionError } from "../arg-errors";
-import { existsSync, lstatSync } from "node:fs";
-import { relative } from "node:path";
-import { expandHome, loadConfig } from "../config";
+import { existsSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { expandHome, homeDirectory, loadConfig } from "../config";
 import {
   everyProjectPathMissing,
   loadManifest,
@@ -15,7 +16,7 @@ import {
   type LoadedManifest,
 } from "../manifest";
 import { ensurePinIgnored, type PinIgnoreStatus } from "../git-exclude";
-import { cyan, dryRunTag, emitSuccess, isInteractive, warn } from "../output";
+import { bold, cyan, dim, dryRunTag, emitSuccess, green, isInteractive, red, warn, yellow } from "../output";
 import { retiredSurfaces } from "../init-agents";
 import {
   installPostMergeHook,
@@ -38,6 +39,7 @@ function parseSyncArgs(args: string[]): {
   noPull: boolean;
   yes: boolean;
   isJson: boolean;
+  verbose: boolean;
 } {
   let dryRun = false;
   let restoreMonolith = false;
@@ -45,6 +47,7 @@ function parseSyncArgs(args: string[]): {
   let noPull = false;
   let yes = false;
   let isJson = false;
+  let verbose = false;
   for (const arg of args) {
     if (arg === "--dry-run") dryRun = true;
     else if (arg === "--restore-monolith") restoreMonolith = true;
@@ -52,9 +55,10 @@ function parseSyncArgs(args: string[]): {
     else if (arg === "--no-pull") noPull = true;
     else if (arg === "--yes") yes = true;
     else if (arg === "--json") isJson = true;
+    else if (arg === "--verbose") verbose = true;
     else throw unknownOptionError("sync", arg);
   }
-  return { dryRun, restoreMonolith, installHook, noPull, yes, isJson };
+  return { dryRun, restoreMonolith, installHook, noPull, yes, isJson, verbose };
 }
 
 /**
@@ -139,6 +143,10 @@ export interface ExecuteSyncOptions {
   warn?: (line: string) => void;
   /** An already-loaded config, so a caller that needed one does not pay for a second read. */
   config?: Config;
+  /** Lists unchanged directories too, and which groups pin each skill. */
+  verbose?: boolean;
+  /** A dry run's copy of the remote vault, to read the manifest and skills from. */
+  contentPath?: string;
 }
 
 export interface ExecuteSyncResult {
@@ -226,6 +234,63 @@ export function modifiedPinsWarning(pinDir: string, names: string[]): string {
   return `${pinDir}: left ${names.join(", ")} as is, edited since skillmux copied it; delete it to get the vault's version back`;
 }
 
+function tildify(path: string): string {
+  const home = homeDirectory();
+  return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+interface DirChanges {
+  added: string[];
+  removed: string[];
+  updated?: string[];
+  /** Set for a directory several groups feed, to say which of them asked for each skill. */
+  sources?: Record<string, string[]>;
+}
+
+/** Prints each directory that changes, and counts the ones that don't for a closing line. */
+function changeReport(log: (line: string) => void, { dryRun, verbose }: { dryRun: boolean; verbose: boolean }) {
+  const totals = { changed: 0, unchanged: 0, added: 0, removed: 0, updated: 0 };
+
+  return {
+    directory(dir: string, detail: string, changes: DirChanges, removedDir = false): void {
+      const { added, removed, updated = [], sources } = changes;
+      const changed = added.length + removed.length + updated.length > 0 || removedDir;
+      totals[changed ? "changed" : "unchanged"] += 1;
+      totals.added += added.length;
+      totals.removed += removed.length;
+      totals.updated += updated.length;
+      if (!changed && !verbose) return;
+
+      log(`${bold(tildify(dir))} ${dim(`(${detail})`)}`);
+      const entry = (mark: string, name: string) => {
+        const groups = sources?.[name];
+        log(`  ${mark} ${name}${groups ? ` ${dim(`(${groups.join(", ")})`)}` : ""}`);
+      };
+      for (const name of added) entry(green("+"), name);
+      for (const name of removed) entry(red("-"), name);
+      for (const name of updated) entry(yellow("~"), name);
+      if (verbose) {
+        // The skills a sync leaves in place are only worth listing for their groups.
+        const touched = new Set([...added, ...updated]);
+        for (const name of Object.keys(sources ?? {})) if (!touched.has(name)) entry(" ", name);
+      }
+      if (!changed) log(`  ${dim("unchanged")}`);
+      if (removedDir) log(`  ${dim("directory removed")}`);
+    },
+
+    summary(): void {
+      const { changed, unchanged, added, removed, updated } = totals;
+      if (changed + unchanged === 0) return;
+      const directories = (count: number) => (count === 1 ? "directory" : "directories");
+      const line = changed === 0
+        ? `${unchanged} ${directories(unchanged)} unchanged`
+        : `${changed} ${directories(changed)} ${dryRun ? "would change" : "changed"} (${green(`+${added}`)} ${red(`-${removed}`)} ${yellow(`~${updated}`)}), ${unchanged} unchanged`;
+      if (changed > 0) log("");
+      log(dryRun ? `${line} ${dryRunTag()}` : line);
+    },
+  };
+}
+
 function label(dir: string, agents: readonly string[]): string {
   return `${dir} (${agents.join(", ")})`;
 }
@@ -237,19 +302,21 @@ function label(dir: string, agents: readonly string[]): string {
  * emitting a second document.
  */
 export async function executeSync(options: ExecuteSyncOptions = {}): Promise<ExecuteSyncResult> {
-  const { dryRun = false, restoreMonolith = false, yes = false } = options;
+  const { dryRun = false, restoreMonolith = false, yes = false, verbose = false } = options;
   const interactive = options.interactive ?? isInteractive();
   const log = options.log ?? (() => {});
   const warnLine = options.warn ?? (() => {});
   const config = options.config ?? (await loadConfig());
   const vaultPath = expandHome(config.vault_path);
 
-  const manifestPath = resolveManifestPath(vaultPath);
+  const contentPath = options.contentPath ?? vaultPath;
+
+  const manifestPath = resolveManifestPath(contentPath);
   if (!manifestPath) return { manifestFound: false, notes: [], dirs: [], retired: [] };
 
   const manifest = loadManifest(await Bun.file(manifestPath).text(), { projectRoots: config.project_roots ?? [] });
   const localVaultPaths = config.local_vault_paths.map(expandHome);
-  const { notes } = validateManifest(manifest, vaultPath, localVaultPaths);
+  const { notes } = validateManifest(manifest, contentPath, localVaultPaths);
   if (config.agents.length === 0) notes.push(NO_AGENTS_NOTE);
   for (const note of notes) log(`${cyan("note:")} ${note}`);
   const surfaces = resolveSyncSurfaces(manifest, config.agents);
@@ -267,13 +334,15 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     warnLine(NO_PROJECT_PATHS_MESSAGE);
   }
 
+  const report = changeReport(log, { dryRun, verbose });
   const summaries: SyncDirSummary[] = [];
   for (const surface of surfaces) {
     const name = label(surface.dir, surface.agents);
 
     if (restoreMonolith) {
-      const result = restoreMonolithTarget(surface.dir, vaultPath);
-      log(result.restored ? `${name}: restored to a vault symlink` : `${name}: not owned by skillmux, left untouched`);
+      const result = restoreMonolithTarget(surface.dir, vaultPath, { dryRun });
+      const restored = dryRun ? `would restore to a vault symlink ${dryRunTag()}` : "restored to a vault symlink";
+      log(result.restored ? `${name}: ${restored}` : `${name}: not owned by skillmux, left untouched`);
       summaries.push({ dir: surface.dir, agents: surface.agents, status: result.restored ? "restored" : "not_owned" });
       continue;
     }
@@ -282,6 +351,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     const result = syncTarget(
       {
         vaultPath,
+        contentPath,
         targetDir: surface.dir,
         targetName: surface.id,
         coreSkillIds: manifest.core.skills,
@@ -295,7 +365,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     if (result.renamedFrom !== undefined) {
       log(`${name}: adopted marker from legacy target "${result.renamedFrom}"${suffix}`);
     }
-    log(`${name}: +${result.added.length} -${result.removed.length}${suffix}`);
+    report.directory(surface.dir, surface.agents.join(", "), result);
     if (result.skipped.length > 0) {
       warnLine(`refused to sync ${result.skipped.join(", ")} — skill directory contains a symlink`);
     }
@@ -358,7 +428,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
         };
       }
       const projectResults = syncProjectTargets(
-        { vaultPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
+        { vaultPath, contentPath, targetDir: surface.dir, targetName: surface.id, projectGroups, localVaultPaths },
         { dryRun, adoptUnmarked: true },
       );
       // Pin directories are created inside other people's repos. Without an ignore rule the
@@ -370,7 +440,7 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
         const ignore = ensurePinIgnored(repoPath, relative(repoPath, projectResult.pinDir), { dryRun });
         ignoreStatuses.set(projectResult.pinDir, ignore);
         if (ignore === "excluded" || ignore === "would_exclude") {
-          log(`  ${projectResult.pinDir}: ${ignore === "excluded" ? "added to" : "would add to"} .git/info/exclude${suffix}`);
+          log(`${tildify(projectResult.pinDir)}: ${ignore === "excluded" ? "added to" : "would add to"} .git/info/exclude${suffix}`);
         }
       }
       summary.projects = [
@@ -403,18 +473,13 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
       for (const projectResult of projectResults) {
         if (projectResult.adopted) {
           log(
-            `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: adopted existing directory; entries already there stay unmanaged${suffix}`,
+            `${tildify(projectResult.pinDir)}: adopted existing directory; entries already there stay unmanaged${suffix}`,
           );
         }
-        log(
-          `  ${projectResult.groups.join(", ")} -> ${projectResult.pinDir}: ${pinCounts(projectResult)}${suffix}`,
-        );
-        // Several groups can feed one directory, so say which one asked for each link.
-        if (projectResult.groups.length > 1) {
-          for (const skill of Object.keys(projectResult.sources)) {
-            log(`    ${skill} (${projectResult.sources[skill]?.join(", ")})`);
-          }
-        }
+        report.directory(projectResult.pinDir, projectResult.groups.join(", "), {
+          ...projectResult,
+          sources: projectResult.groups.length > 1 ? projectResult.sources : undefined,
+        });
         if (projectResult.skipped.length > 0) {
           warnLine(
             `refused to sync ${projectResult.skipped.join(", ")} — skill directory contains a symlink`,
@@ -433,20 +498,34 @@ export async function executeSync(options: ExecuteSyncOptions = {}): Promise<Exe
     for (const dir of [...retired.map((surface) => surface.path), ...[...retiredPins.values()].flat()]) {
       const result = retireTarget(dir, vaultPath, { dryRun });
       if (!result) continue;
-      log(`${dir}: retired, no agent is synced here any more: -${result.removed.length}${result.removedDir ? ", directory removed" : ""}${suffix}`);
+      report.directory(dir, "retired, no agent is synced here any more", { added: [], removed: result.removed }, result.removedDir);
       retiredSummaries.push({ dir, removed: result.removed, removed_dir: result.removedDir });
     }
   }
+
+  if (!restoreMonolith) report.summary();
 
   return { manifestFound: true, notes, dirs: summaries, retired: retiredSummaries };
 }
 
 export async function runSync(args: string[]): Promise<void> {
-  const { dryRun, restoreMonolith, installHook, noPull, yes, isJson } = parseSyncArgs(args);
+  const parsed = parseSyncArgs(args);
+  const scratchDir = parsed.dryRun ? mkdtempSync(join(tmpdir(), "skillmux-dry-run-")) : undefined;
+  try {
+    await syncCommand(parsed, scratchDir);
+  } finally {
+    if (scratchDir !== undefined) rmSync(scratchDir, { recursive: true, force: true });
+  }
+}
+
+async function syncCommand(
+  { dryRun, restoreMonolith, installHook, noPull, yes, isJson, verbose }: ReturnType<typeof parseSyncArgs>,
+  scratchDir: string | undefined,
+): Promise<void> {
   const config = await loadConfig();
   const log = isJson ? undefined : (line: string) => console.log(line);
 
-  const vaultUpdate = await refreshVault(config, { dryRun, noPull });
+  const { contentPath, ...vaultUpdate } = await refreshVault(config, { dryRun, noPull, scratchDir });
   if (vaultUpdate.status === "failed") {
     if (vaultUpdate.error) {
       process.exitCode = 1;
@@ -457,16 +536,25 @@ export async function runSync(args: string[]): Promise<void> {
     if (vaultUpdate.reason === "nested") {
       log?.("vault: not pulling, this sync was started by a vault pull (SKILLMUX_SYNC_ACTIVE is set)");
     }
-    if (vaultUpdate.reason === "dry-run") log?.(`vault: would ${vaultUpdate.would} ${config.vault_url} ${dryRunTag()}`);
+    if (vaultUpdate.reason === "dry-run") {
+      const problem = vaultUpdate.error ?? vaultUpdate.warning;
+      if (problem !== undefined) {
+        if (!isJson) warn(`${problem}\nPlanning from the local vault, so the plan may be out of date.`);
+      } else {
+        const action = vaultUpdate.would ? `would ${vaultUpdate.would}` : "up-to-date";
+        log?.(`vault: ${action} ${config.vault_url} ${dryRunTag()}`);
+      }
+    }
   } else {
     log?.(`vault: ${vaultUpdate.status} ${config.vault_url}`);
   }
 
   let hookInstalled: boolean | undefined;
   if (installHook) {
-    const result = installPostMergeHook(expandHome(config.vault_path));
-    hookInstalled = result.installed;
-    log?.(result.installed ? "installed post-merge hook" : "post-merge hook already installed");
+    const result = installPostMergeHook(expandHome(config.vault_path), { dryRun });
+    hookInstalled = !dryRun && result.installed;
+    const installed = dryRun ? `would install post-merge hook ${dryRunTag()}` : "installed post-merge hook";
+    log?.(result.installed ? installed : "post-merge hook already installed");
   }
 
   const result = await executeSync({
@@ -475,6 +563,8 @@ export async function runSync(args: string[]): Promise<void> {
     yes,
     interactive: !isJson && isInteractive(),
     config,
+    contentPath,
+    verbose,
     log,
     warn: isJson ? undefined : (line: string) => warn(line),
   });

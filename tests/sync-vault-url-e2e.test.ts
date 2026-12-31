@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDirs, createRemote, git, tempDir } from "./git-remote-fixture";
 
@@ -190,5 +190,162 @@ describe("skillmux sync with vault_url", () => {
     const update = JSON.parse(failed.stdout).data.vault_update;
     expect(update.status).toBe("failed");
     expect(update.warning).toContain("git fetch failed");
+  });
+
+  /** A machine already in sync, after which the remote pins one more core skill. */
+  async function behindByOnePin() {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+    machine.remote.publish("new-skill/SKILL.md", "---\nname: new-skill\ndescription: New.\n---\nBody\n");
+    machine.remote.publish("skillmux.toml", '[core]\nskills = ["demo-skill", "new-skill"]\n');
+    return { machine, skills: join(machine.home, ".agents", "skills") };
+  }
+
+  test("--dry-run plans from the remote vault and changes neither the vault nor the agent directory", async () => {
+    const { machine, skills } = await behindByOnePin();
+    const head = git(machine.vault, "rev-parse", "HEAD");
+
+    const { exitCode, stdout } = await runSync(machine, "--dry-run");
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain(`vault: would update ${machine.remote.url} (dry-run)`);
+    expect(stdout).toContain("  + new-skill\n");
+    expect(git(machine.vault, "rev-parse", "HEAD")).toBe(head);
+    expect(existsSync(join(skills, "new-skill"))).toBe(false);
+  });
+
+  test("--dry-run fails on a collision that only the remote's new pin would cause", async () => {
+    const { machine, skills } = await behindByOnePin();
+    mkdirSync(join(skills, "new-skill"));
+
+    const { exitCode, stderr } = await runSync(machine, "--dry-run");
+
+    expect(exitCode).not.toBe(0);
+    expect(stderr).toContain("unmanaged entry collisions");
+    expect(stderr).toContain("new-skill");
+  });
+
+  test("--dry-run on a machine without a vault plans from the remote", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+
+    const { stdout } = await runSync(machine, "--dry-run");
+
+    expect(stdout).toContain("  + demo-skill\n");
+    expect(existsSync(machine.vault)).toBe(false);
+    expect(existsSync(join(machine.home, ".agents"))).toBe(false);
+  });
+
+  test("--dry-run says the vault is up to date when nothing is pending", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+
+    const { stdout } = await runSync(machine, "--dry-run", "--json");
+
+    expect(JSON.parse(stdout).data.vault_update).toEqual({
+      status: "skipped",
+      reason: "dry-run",
+      includes_remote_changes: true,
+    });
+  });
+
+  test("--dry-run warns that the plan may be out of date when the remote is unreachable", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+    rmSync(machine.remote.url.replace("file://", ""), { recursive: true, force: true });
+
+    const human = await runSync(machine, "--dry-run");
+    const json = await runSync(machine, "--dry-run", "--json");
+
+    expect(human.exitCode).toBe(0);
+    expect(human.stderr).toContain("git fetch failed");
+    expect(human.stderr).toContain("may be out of date");
+    expect(human.stderr).toContain(machine.vault);
+    expect(JSON.parse(json.stdout).data.vault_update.includes_remote_changes).toBe(false);
+  });
+
+  test("--dry-run plans from the local vault and says why when the checkout cannot be updated", async () => {
+    const { machine } = await behindByOnePin();
+    writeFileSync(join(machine.vault, "first.txt"), "local edit\n");
+
+    const { exitCode, stdout, stderr } = await runSync(machine, "--dry-run");
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("1 directory unchanged (dry-run)");
+    expect(stderr).toContain(machine.vault);
+    expect(stderr).toContain("uncommitted changes");
+  });
+
+  test("--dry-run does not run the vault's post-merge hook", async () => {
+    const { machine } = await behindByOnePin();
+    const proof = join(machine.home, "hook-ran");
+    writeFileSync(join(machine.vault, ".git", "hooks", "post-merge"), `#!/bin/sh\ntouch '${proof}'\n`, { mode: 0o755 });
+
+    await runSync(machine, "--dry-run");
+
+    expect(existsSync(proof)).toBe(false);
+  });
+
+  test("--dry-run removes its temporary copy", async () => {
+    const { machine } = await behindByOnePin();
+    const scratch = join(machine.home, "tmp");
+    mkdirSync(scratch);
+
+    await runSyncWithEnv(machine, { TMPDIR: scratch }, "--dry-run");
+
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+});
+
+describe("skillmux sync output", () => {
+  test("names each changed skill and counts the unchanged directories", async () => {
+    const machine = setup('agents = ["opencode", "claude-code"]\n');
+
+    const first = await runSync(machine, "--yes");
+    const again = await runSync(machine);
+    const verbose = await runSync(machine, "--verbose");
+
+    expect(first.stdout).toContain("~/.agents/skills (opencode)\n  + demo-skill\n");
+    expect(first.stdout).toContain("2 directories changed (+2 -0 ~0), 0 unchanged");
+    expect(again.stdout).toContain("2 directories unchanged");
+    expect(again.stdout).not.toContain("~/.agents/skills");
+    expect(verbose.stdout).toContain("~/.agents/skills (opencode)\n  unchanged\n");
+  });
+
+  test("a dry run says what would change", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+    machine.remote.publish("skillmux.toml", "[core]\nskills = []\n");
+
+    const { stdout } = await runSync(machine, "--dry-run");
+
+    expect(stdout).toContain("  - demo-skill\n");
+    expect(stdout).toContain("1 directory would change (+0 -1 ~0), 0 unchanged (dry-run)");
+  });
+});
+
+describe("skillmux sync --dry-run with flags that write", () => {
+  test("--restore-monolith only says what it would restore", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+    const skills = join(machine.home, ".agents", "skills");
+
+    const { exitCode, stdout } = await runSync(machine, "--restore-monolith", "--dry-run");
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("would restore to a vault symlink (dry-run)");
+    expect(lstatSync(skills).isDirectory()).toBe(true);
+    expect(lstatSync(join(skills, "demo-skill")).isSymbolicLink()).toBe(true);
+  });
+
+  test("--install-hook only says it would install the hook", async () => {
+    const machine = setup('agents = ["opencode"]\n');
+    await runSync(machine, "--yes");
+
+    const { stdout } = await runSync(machine, "--install-hook", "--dry-run");
+    const json = await runSync(machine, "--install-hook", "--dry-run", "--json");
+
+    expect(stdout).toContain("would install post-merge hook (dry-run)");
+    expect(JSON.parse(json.stdout).data.hook_installed).toBe(false);
+    expect(existsSync(join(machine.vault, ".git", "hooks", "post-merge"))).toBe(false);
   });
 });
