@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const cliPath = join(import.meta.dir, "..", "src", "cli.ts");
+// The staged model bundle. Without it, each fresh HOME downloads the model from HuggingFace.
+const MODELS_DIR = join(import.meta.dir, "..", ".models");
 const homes: string[] = [];
 
 afterEach(() => {
@@ -14,7 +16,7 @@ function startNativeServer(args: string[]) {
   const home = mkdtempSync(join(tmpdir(), "skillmux-zero-config-"));
   homes.push(home);
   const proc = Bun.spawn(["bun", "run", cliPath, "serve", ...args], {
-    env: { ...process.env, HOME: home },
+    env: { ...process.env, HOME: home, SKILLMUX_MODELS_DIR: MODELS_DIR },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

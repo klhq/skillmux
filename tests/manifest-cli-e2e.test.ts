@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const CLI_PATH = join(process.cwd(), "src/cli.ts");
+// The staged model bundle. Without it, each fresh HOME downloads the model from HuggingFace.
+const MODELS_DIR = join(import.meta.dir, "..", ".models");
 const roots: string[] = [];
 
 afterEach(() => {
@@ -40,7 +42,7 @@ function machine(manifest: (home: string) => string, options: { repoExists?: boo
     repo,
     async run(args) {
       const proc = Bun.spawn(["bun", CLI_PATH, ...args], {
-        env: { ...process.env, HOME: home, SKILLMUX_CONFIG: configPath },
+        env: { ...process.env, HOME: home, SKILLMUX_CONFIG: configPath, SKILLMUX_MODELS_DIR: MODELS_DIR },
         stdout: "pipe",
         stderr: "pipe",
       });

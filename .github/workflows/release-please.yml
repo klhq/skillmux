@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # onnxruntime-node's postinstall otherwise downloads CUDA libraries on
+  # linux-x64, which made that npm package too large to publish.
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
   cancel-in-progress: false
@@ -131,7 +136,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Verify tag matches package version
         run: bun run scripts/check-release-version.ts
-      - run: bun test
+      - run: bun test --parallel
       - run: bunx tsc --noEmit
 
   binaries:
@@ -290,6 +295,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
 
+  # No layer cache in the image jobs. Every release changes package.json, which
+  # invalidates most layers, and uploading them took one to four minutes a job.
   docker-release-smoke:
     needs: [release-metadata, validate]
     runs-on: ubuntu-latest
@@ -315,8 +322,6 @@ jobs:
           load: true
           push: false
           tags: skillmux:release-${{ matrix.target }}-${{ matrix.architecture }}
-          cache-from: type=gha,scope=release-smoke-${{ matrix.target }}-${{ matrix.architecture }}
-          cache-to: type=gha,mode=max,scope=release-smoke-${{ matrix.target }}-${{ matrix.architecture }}
       - name: Smoke-test ${{ matrix.target }} on linux/${{ matrix.architecture }}
         run: bash tests/docker-smoke.sh skillmux:release-${{ matrix.target }}-${{ matrix.architecture }} ${{ matrix.target }}
 
@@ -373,8 +378,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
           sbom: true
           provenance: mode=max
       - uses: actions/attest-build-provenance@v4

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import packageJson from "../package.json" with { type: "json" };
 import { BINARY_TARGETS, stagedBinaryName } from "../scripts/build-binaries";
-import { packageAll, packagePlatform, platformPackageName } from "../scripts/package-npm-binaries";
+import { packageAll, packagePlatform, platformPackageName, runtimeLibraries } from "../scripts/package-npm-binaries";
 
 function targetFor(platform: string, arch: string) {
   const target = BINARY_TARGETS.find(
@@ -58,6 +58,24 @@ describe("platform package onnxruntime payload (AC3)", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("platform package library selection", () => {
+  test("leaves out the GPU providers onnxruntime's postinstall downloads", () => {
+    expect(
+      runtimeLibraries([
+        "libonnxruntime.so.1",
+        "libonnxruntime_providers_cuda.so",
+        "libonnxruntime_providers_shared.so",
+        "libonnxruntime_providers_tensorrt.so",
+        "onnxruntime_binding.node",
+      ]),
+    ).toEqual(["libonnxruntime.so.1"]);
+    expect(runtimeLibraries(["DirectML.dll", "onnxruntime.dll", "onnxruntime_binding.node"])).toEqual([
+      "DirectML.dll",
+      "onnxruntime.dll",
+    ]);
   });
 });
 
