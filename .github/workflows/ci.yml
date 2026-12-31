@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # onnxruntime-node's postinstall otherwise downloads CUDA libraries on linux-x64.
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -36,13 +40,15 @@ jobs:
           target: models-export
           platforms: linux/amd64
           cache-from: type=gha,scope=models
-          cache-to: type=gha,mode=max,scope=models
+          # mode=min stores only the exported bundle. mode=max also uploaded
+          # node_modules, which took about 50s whenever the layer was rebuilt.
+          cache-to: type=gha,mode=min,scope=models
           outputs: type=local,dest=${{ runner.temp }}/models-export
       - name: Stage model bundle where tests expect it
         run: |
           mv "${{ runner.temp }}/models-export/models" ./.models
           du -sh ./.models
-      - run: bun test
+      - run: bun test --parallel
       - run: bunx tsc --noEmit
       - run: bun run build
       - name: Validate JSON Schema
@@ -62,7 +68,6 @@ jobs:
           push: false
           load: true
           tags: skillmux:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No layer cache: uploading it took longer than the build it saved.
       - name: Smoke-test slim Docker runtime contract
         run: bash tests/docker-smoke.sh skillmux:ci slim

@@ -14,6 +14,16 @@ import {
 export const LIBRARY_DIR = "lib";
 
 /**
+ * Picks the libraries to ship from onnxruntime's binding directory.
+ *
+ * On linux-x64 its postinstall can add the CUDA and TensorRT providers there.
+ * They are left out because they push the package past npm's upload limit.
+ */
+export function runtimeLibraries(entries: string[]): string[] {
+  return entries.filter((entry) => !entry.endsWith(".node") && !entry.includes("onnxruntime_providers_"));
+}
+
+/**
  * Copies the shared libraries the embedded onnxruntime addon loads at runtime.
  *
  * The addon itself already travels inside the executable; what Bun cannot embed
@@ -24,7 +34,7 @@ async function copyOnnxruntimeLibraries(target: BinaryTarget, packageDir: string
   if (!hasNativeOnnxruntime(target)) return false;
 
   const sourceDir = onnxruntimeBindingDir(target);
-  const libraries = readdirSync(sourceDir).filter((entry) => !entry.endsWith(".node"));
+  const libraries = runtimeLibraries(readdirSync(sourceDir));
   if (libraries.length === 0) return false;
 
   mkdirSync(join(packageDir, LIBRARY_DIR), { recursive: true });
