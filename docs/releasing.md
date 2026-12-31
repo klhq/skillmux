@@ -10,7 +10,19 @@ secrets do not cross a reusable-workflow boundary.
 
 1. Merge changes to `main` using Conventional Commit titles.
 2. Review the Release Please PR, including its version and changelog.
-3. Confirm CI passes, then merge the Release Please PR.
+3. If the release changes retrieval or indexing, run the ranking evaluation
+   before merging. Score your own case file with the last release and with
+   `main`, using the same vault and configuration:
+
+   ```sh
+   skillmux eval --cases <cases.json> --json > before.json    # last release
+   bun run src/cli.ts eval --cases <cases.json> --baseline before.json
+   ```
+
+   Read the changed ranks and the per-split metrics. The command does not fail
+   on a regression, so the decision is yours. Case files built from audit
+   exports hold raw user queries and stay out of the repository.
+4. Confirm CI passes, then merge the Release Please PR.
 
 ## Publish automatically
 
